@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Home Bills</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brandmark" aria-hidden="true">HB</div><div>Home Bills<small>Коммунальные платежи</small></div></div>
+      <nav aria-label="Разделы">
+        <button class="nav active" data-page="overview" aria-current="page">Обзор</button>
+        <button class="nav" data-page="settings">Настройки</button>
+      </nav>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.1</span></small></div>
+    </aside>
+    <main>
+      <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Без подключения к поставщикам</div></header>
+      <div id="status" role="status" aria-live="polite" class="status">Открываем локальное хранилище…</div>
+      <section id="overview" class="page" aria-labelledby="page-title">
+        <div class="sectionhead"><div><h2>Начисления</h2><p>Данные по всем объектам недвижимости</p></div><label class="period">Расчётный период <input id="period" type="month" min="0001-01" max="9999-12" disabled></label></div>
+        <div class="metrics">
+          <article class="metric primary"><span>К оплате</span><strong>—</strong><small>Нет данных о начислениях</small></article>
+          <article class="metric"><span>Оплачено</span><strong>—</strong><small>Нет данных об оплате</small></article>
+          <article class="metric"><span>Квитанции</span><strong>0</strong><small>Документы ещё не добавлены</small></article>
+        </div>
+        <section class="panel receipts"><div class="panel-head"><h2>Квитанции</h2><span class="muted">Все объекты</span></div><div class="empty"><div class="document-mark" aria-hidden="true"><div></div><div></div><div></div></div><h3>Архив пока пуст</h3><p>Добавление объектов и лицевых счетов появится на следующем этапе. Импорт PDF будет подключён после этого.</p></div></section>
+        <section class="panel providers"><div class="panel-head"><h2>Поставщики</h2><span class="muted">Запланировано 4</span></div><ul><li><span class="provider-icon ri">R</span><span>Resident ID</span><span class="muted">Не подключён</span></li><li><span class="provider-icon eirc">Е</span><span>ЕИРЦ ЛО</span><span class="muted">Не подключён</span></li><li><span class="provider-icon rtk">Т</span><span>РТК СПб</span><span class="muted">Не подключён</span></li><li><span class="provider-icon rks">Э</span><span>РКС-энерго</span><span class="muted">Не подключён</span></li></ul></section>
+      </section>
+      <section id="settings" class="page" hidden aria-labelledby="page-title">
+        <section class="panel settings-panel"><h2>Оформление</h2><p>Выбор сохраняется на этом компьютере.</p><fieldset id="theme-group" disabled><legend>Цветовая тема</legend><div class="themes"><label><input type="radio" name="theme" value="system" checked><span>Системная</span></label><label><input type="radio" name="theme" value="light"><span>Светлая</span></label><label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label></div></fieldset></section>
+        <section class="panel settings-panel"><h2>Расчётный период</h2><p>По умолчанию открывается последний выбранный месяц.</p><button id="reset-period" class="secondary" disabled>Использовать текущий месяц</button></section>
+        <section class="panel settings-panel"><h2>Хранилище</h2><dl><div><dt>Тип базы</dt><dd>SQLite</dd></div><div><dt>Версия схемы</dt><dd id="schema">—</dd></div><div><dt>Расположение (Windows)</dt><dd>%LOCALAPPDATA%\HomeBills</dd></div><div><dt>Облачная синхронизация</dt><dd>Не используется</dd></div></dl></section>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+type Theme = 'system' | 'light' | 'dark';
+type Preferences = { theme: Theme; period: string };
+type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
+type Service = { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences> };
+declare global { interface Window { go?: { app?: { Service?: Service } } } }
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const period = el<HTMLInputElement>('period');
+const themeGroup = el<HTMLFieldSetElement>('theme-group');
+const reset = el<HTMLButtonElement>('reset-period');
+const status = el<HTMLDivElement>('status');
+let state: AppState | undefined;
+let busy = false;
+function report(message: string, type = '') { status.textContent = message; status.className = ['status',type].filter(Boolean).join(' '); }
+function setControls() { const disabled = busy || !state; period.disabled = disabled; themeGroup.disabled = disabled; reset.disabled = disabled; }
+function render() {
+ if (!state) return;
+ const p = state.preferences;
+ document.documentElement.dataset.theme = p.theme;
+ period.value = p.period || state.currentPeriod;
+ el('version').textContent = state.version;
+ el('schema').textContent = String(state.schemaVersion);
+ document.querySelectorAll<HTMLInputElement>('input[name=theme]').forEach(x => x.checked = x.value === p.theme);
+ setControls();
+}
+const bridge = () => window.go?.app?.Service;
+function switchPage(page: string) {
+ if (page !== 'overview' && page !== 'settings') return;
+ for (const id of ['overview','settings']) el(id).hidden = id !== page;
+ el('page-title').textContent = page === 'overview' ? 'Обзор' : 'Настройки';
+ document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
+  const active = button.dataset.page === page; button.classList.toggle('active',active);
+  if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
+ });
+}
+async function save(p: Preferences) {
+ if (!state || busy) return;
+ const service = bridge(); if (!service) { render(); report('Локальное приложение недоступно.', 'error'); return; }
+ busy = true; setControls(); report('Сохраняем настройки…');
+ try { state.preferences = await service.SavePreferences(p); report('Настройки сохранены. Данные хранятся локально.','success'); }
+ catch { report('Не удалось сохранить настройки. Предыдущие значения сохранены в интерфейсе.','error'); }
+ finally { busy = false; render(); }
+}
+period.addEventListener('change',()=> { if (state) void save({...state.preferences,period:period.value}); });
+for (const input of document.querySelectorAll<HTMLInputElement>('input[name=theme]')) input.addEventListener('change',()=>{ if (state && input.checked) void save({...state.preferences,theme:input.value as Theme}); });
+reset.addEventListener('click',()=> { if (state) void save({...state.preferences,period:''}); });
+for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) button.addEventListener('click',()=>switchPage(button.dataset.page ?? ''));
+async function start() {
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
+ catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
+}
+void start();
+export {};

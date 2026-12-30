@@ -1,0 +1,48 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Lerrmar/Home_Bills/internal/domain"
+	"github.com/Lerrmar/Home_Bills/internal/storage"
+)
+
+type repository interface {
+	Preferences(context.Context) (domain.Preferences, error)
+	SavePreferences(context.Context, domain.Preferences) error
+}
+
+// Service is the only object exposed to the UI; no filesystem or network actions.
+type Service struct{ repo repository }
+
+func New(repo repository) *Service { return &Service{repo: repo} }
+
+func (s *Service) Bootstrap() (domain.State, error) {
+	if s.repo == nil {
+		return domain.State{}, errors.New("Не удалось открыть локальную базу. Проверьте доступ к папке HomeBills и перезапустите приложение.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p, err := s.repo.Preferences(ctx)
+	if err != nil {
+		return domain.State{}, errors.New("Не удалось прочитать локальные настройки")
+	}
+	return domain.State{Version: domain.Version, SchemaVersion: storage.SchemaVersion, Preferences: p, CurrentPeriod: time.Now().Format("2006-01")}, nil
+}
+
+func (s *Service) SavePreferences(p domain.Preferences) (domain.Preferences, error) {
+	if err := p.Validate(); err != nil {
+		return domain.Preferences{}, err
+	}
+	if s.repo == nil {
+		return domain.Preferences{}, errors.New("Локальная база недоступна")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.repo.SavePreferences(ctx, p); err != nil {
+		return domain.Preferences{}, errors.New("Не удалось сохранить настройки")
+	}
+	return p, nil
+}

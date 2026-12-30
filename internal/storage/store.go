@@ -1,0 +1,120 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Lerrmar/Home_Bills/internal/domain"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+const SchemaVersion = 1
+
+var migrationFiles = []string{"migrations/001_preferences.sql"}
+
+type Store struct{ db *sql.DB }
+
+// DefaultDir uses LOCALAPPDATA on Windows through os.UserCacheDir.
+func DefaultDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "HomeBills"), nil
+}
+
+// Open accepts an explicit directory so tests can run on a disposable profile.
+func Open(dir string) (*Store, error) {
+	if dir == "" {
+		return nil, errors.New("empty storage directory")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "homebills.sqlite3"))
+	if err != nil {
+		return nil, err
+	}
+	// A single connection keeps PRAGMAs consistent and avoids competing writers.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fail := func(err error) (*Store, error) { _ = db.Close(); return nil, err }
+	if _, err = db.ExecContext(ctx, "PRAGMA busy_timeout = 5000"); err != nil {
+		return fail(err)
+	}
+	if _, err = db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		return fail(err)
+	}
+	if err = migrate(ctx, db); err != nil {
+		return fail(err)
+	}
+	return &Store{db: db}, nil
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version < 0 || version > len(migrationFiles) {
+		return fmt.Errorf("unsupported schema version %d", version)
+	}
+	for i := version; i < len(migrationFiles); i++ {
+		body, err := migrations.ReadFile(migrationFiles[i])
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, string(body)); err != nil {
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Preferences(ctx context.Context) (domain.Preferences, error) {
+	var p domain.Preferences
+	err := s.db.QueryRowContext(ctx, "SELECT theme, period FROM preferences WHERE id=1").Scan(&p.Theme, &p.Period)
+	if err != nil {
+		return p, err
+	}
+	return p, p.Validate()
+}
+
+func (s *Store) SavePreferences(ctx context.Context, p domain.Preferences) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE preferences SET theme=?, period=? WHERE id=1", p.Theme, p.Period)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("preferences row missing")
+	}
+	return nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }

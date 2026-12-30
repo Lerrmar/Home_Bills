@@ -1,0 +1,11 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "HomeBills",
+  "outputfilename": "HomeBills",
+  "frontend:install": "npm ci",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run watch",
+  "frontend:dev:serverUrl": "",
+  "author": {"name": "Lerrmar"},
+  "info": {"companyName": "Home Bills", "productName": "Home Bills", "productVersion": "0.1.1", "comments": "Локальный кабинет коммунальных квитанций"}
+}
