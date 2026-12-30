@@ -1,0 +1,35 @@
+# Local user data and secrets
+*.pdf
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+.env
+.env.*
+!.env.example
+data/
+archive/
+invoices/
+receipts/
+downloads/
+backups/
+browser-profiles/
+profiles/
+secrets/
+# Build outputs / dependencies
+build/bin/
+frontend/dist/
+frontend/node_modules/
+node_modules/
+*.exe
+*.msi
+*.test
+coverage.out
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
