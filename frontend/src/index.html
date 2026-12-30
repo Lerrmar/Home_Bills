@@ -12,9 +12,10 @@
       <div class="brand"><div class="brandmark" aria-hidden="true">HB</div><div>Home Bills<small>Коммунальные платежи</small></div></div>
       <nav aria-label="Разделы">
         <button class="nav active" data-page="overview" aria-current="page">Обзор</button>
+        <button class="nav" data-page="catalog">Объекты и счета</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.1</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.2</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Без подключения к поставщикам</div></header>
@@ -26,9 +27,29 @@
           <article class="metric"><span>Оплачено</span><strong>—</strong><small>Нет данных об оплате</small></article>
           <article class="metric"><span>Квитанции</span><strong>0</strong><small>Документы ещё не добавлены</small></article>
         </div>
-        <section class="panel receipts"><div class="panel-head"><h2>Квитанции</h2><span class="muted">Все объекты</span></div><div class="empty"><div class="document-mark" aria-hidden="true"><div></div><div></div><div></div></div><h3>Архив пока пуст</h3><p>Добавление объектов и лицевых счетов появится на следующем этапе. Импорт PDF будет подключён после этого.</p></div></section>
-        <section class="panel providers"><div class="panel-head"><h2>Поставщики</h2><span class="muted">Запланировано 4</span></div><ul><li><span class="provider-icon ri">R</span><span>Resident ID</span><span class="muted">Не подключён</span></li><li><span class="provider-icon eirc">Е</span><span>ЕИРЦ ЛО</span><span class="muted">Не подключён</span></li><li><span class="provider-icon rtk">Т</span><span>РТК СПб</span><span class="muted">Не подключён</span></li><li><span class="provider-icon rks">Э</span><span>РКС-энерго</span><span class="muted">Не подключён</span></li></ul></section>
+        <section class="panel receipts"><div class="panel-head"><h2>Квитанции</h2><span id="overview-account-count" class="muted">Все объекты</span></div><div class="empty"><div class="document-mark" aria-hidden="true"><div></div><div></div><div></div></div><h3>Архив пока пуст</h3><p>Импорт PDF появится на следующем этапе. Пока можно подготовить объекты и лицевые счета.</p></div></section>
+        <section class="panel providers"><div class="panel-head"><h2>Поставщики</h2><span id="provider-count" class="muted">—</span></div><ul id="overview-providers"></ul></section>
       </section>
+      <section id="catalog" class="page" hidden aria-labelledby="page-title">
+        <div class="sectionhead catalog-toolbar"><div><h2>Справочники</h2><p>Данные хранятся только на этом компьютере.</p></div><label class="archive-filter"><input type="checkbox" id="show-archived" disabled> Показать архивные</label></div>
+        <section class="panel"><div class="panel-head"><div><h2>Объекты недвижимости</h2><span id="property-count" class="muted"></span></div><button id="add-property" class="action" disabled>+ Объект</button></div><div id="property-list" class="catalog-list"></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>Лицевые счета</h2><span id="account-count" class="muted"></span></div><button id="add-account" class="action" disabled>+ Лицевой счёт</button></div>
+          <div class="filter-row"><label>Объект<select id="account-filter" disabled><option value="">Все объекты</option></select></label></div><div id="account-list" class="catalog-list"></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>Поставщики</h2><span id="catalog-provider-count" class="muted"></span></div><button id="add-provider" class="action" disabled>+ Поставщик</button></div><div id="provider-list" class="catalog-list"></div></section>
+      </section>
+      <dialog id="editor" aria-labelledby="editor-title">
+        <form id="edit-form">
+          <h2 id="editor-title"></h2>
+          <div id="edit-fields" class="edit-fields"></div>
+          <p id="editor-error" role="alert" class="editor-error" hidden></p>
+          <div class="dialog-actions"><button type="button" class="secondary" id="cancel-edit">Отмена</button><button type="submit" class="action" id="save-edit">Сохранить</button></div>
+        </form>
+      </dialog>
+      <dialog id="archive-dialog" aria-labelledby="archive-title">
+        <h2 id="archive-title">Подтвердите действие</h2>
+        <p id="archive-message"></p>
+        <div class="dialog-actions archive-actions"><button type="button" class="secondary" id="archive-cancel">Отмена</button><button type="button" class="action" id="archive-confirm">Подтвердить</button></div>
+      </dialog>
       <section id="settings" class="page" hidden aria-labelledby="page-title">
         <section class="panel settings-panel"><h2>Оформление</h2><p>Выбор сохраняется на этом компьютере.</p><fieldset id="theme-group" disabled><legend>Цветовая тема</legend><div class="themes"><label><input type="radio" name="theme" value="system" checked><span>Системная</span></label><label><input type="radio" name="theme" value="light"><span>Светлая</span></label><label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label></div></fieldset></section>
         <section class="panel settings-panel"><h2>Расчётный период</h2><p>По умолчанию открывается последний выбранный месяц.</p><button id="reset-period" class="secondary" disabled>Использовать текущий месяц</button></section>

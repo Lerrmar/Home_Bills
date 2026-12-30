@@ -12,6 +12,10 @@ import (
 type repository interface {
 	Preferences(context.Context) (domain.Preferences, error)
 	SavePreferences(context.Context, domain.Preferences) error
+	Catalog(context.Context) (domain.Catalog, error)
+	SaveProperty(context.Context, domain.Property) (int64, error)
+	SaveProvider(context.Context, domain.Provider) (int64, error)
+	SaveAccount(context.Context, domain.Account) (int64, error)
 }
 
 // Service is the only object exposed to the UI; no filesystem or network actions.
