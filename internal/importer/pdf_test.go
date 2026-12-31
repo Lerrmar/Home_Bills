@@ -66,3 +66,13 @@ func TestReadAndFolder(t *testing.T) {
 		t.Fatal("batch limit")
 	}
 }
+
+func TestKnownExportTrailer(t *testing.T) {
+	b := append(sample(), []byte(`{"result":{"code":0,"message":null},"responseObject":[]}`)...)
+	if err := CheckPDF(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPDF(append(sample(), []byte("arbitrary trailer")...)); err == nil {
+		t.Fatal("accepted arbitrary trailing bytes")
+	}
+}

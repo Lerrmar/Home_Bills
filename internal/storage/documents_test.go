@@ -236,3 +236,84 @@ func TestMigrationThreeRollsBack(t *testing.T) {
 		t.Fatal("partial migration", n, err)
 	}
 }
+
+func TestUpgradeV3AndReviewVersions(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "homebills.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range migrationFiles[:3] {
+		b, e := migrations.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec(string(b)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	raw := demoPDF("migration")
+	hash := sha256.Sum256(raw)
+	if _, err = db.Exec("INSERT INTO properties(id,name) VALUES(1,'Demo'); INSERT INTO accounts(id,property_id,provider_id,external_account_number) VALUES(1,1,1,'000001'); PRAGMA user_version=3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO documents(id,sha256,original_name,size,imported_at,source,account_id,period) VALUES(1,?,?,?,?, 'manual',1,'2026-11')", fmt.Sprintf("%x", hash), "demo.pdf", len(raw), "2026-12-01"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO document_blobs(document_id,content) VALUES(1,?)", raw); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	docs, err := s.Documents(ctx)
+	if err != nil || len(docs) != 1 || docs[0].Amount != nil || docs[0].Confirmed || docs[0].Recognition.Status != "pending" || docs[0].Period != "2026-11" {
+		t.Fatal(docs, err)
+	}
+	got, err := s.DocumentBytes(ctx, 1)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatal(err)
+	}
+	one := int64(1)
+	zero := int64(0)
+	other := int64(12345)
+	if err = s.SaveRecognition(ctx, 1, domain.Recognition{Status: "recognized", Provider: "residentid", Account: "000001", Period: "2026-11", Amount: &other}); err != nil {
+		t.Fatal(err)
+	}
+	l := domain.DocumentLink{ID: 1, PropertyID: &one, AccountID: &one, Period: "2026-11", Confirmed: true, Preferred: true, Amount: &zero}
+	if err = s.LinkDocument(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := s.ImportDocument(ctx, "revision.pdf", demoPDF("revision"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.ID = id
+	l.Amount = &other
+	if err = s.LinkDocument(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveRecognition(ctx, id, domain.Recognition{Status: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	docs, err = s.Documents(ctx)
+	if err != nil || !docs[0].Preferred || !docs[0].Confirmed || *docs[0].Amount != other || docs[1].Preferred || !docs[1].Confirmed || *docs[1].Amount != 0 {
+		t.Fatal(docs, err)
+	}
+	if err = s.SetDocumentActive(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	docs, _ = s.Documents(ctx)
+	if docs[0].Preferred || docs[0].Active {
+		t.Fatal(docs)
+	}
+	l.ID = 1
+	l.Amount = nil
+	if err = s.LinkDocument(ctx, l); err == nil {
+		t.Fatal("confirmed unknown")
+	}
+}

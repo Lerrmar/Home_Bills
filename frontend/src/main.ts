@@ -1,4 +1,4 @@
-import {initDocuments,refreshDocuments,importDropped,type DocumentService,type DesktopService} from "./documents.js";
+import {initDocuments,refreshDocuments,refreshOverview,importDropped,type DocumentService,type DesktopService} from "./documents.js";
 import {initCatalog, type CatalogService} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
@@ -22,7 +22,7 @@ function render() {
  el('version').textContent = state.version;
  el('schema').textContent = String(state.schemaVersion);
  document.querySelectorAll<HTMLInputElement>('input[name=theme]').forEach(x => x.checked = x.value === p.theme);
- setControls();
+ setControls();refreshOverview();
 }
 const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {

@@ -16,7 +16,7 @@
         <button class="nav" data-page="catalog">Объекты и счета</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.3</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.5</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Без подключения к поставщикам</div></header>
@@ -24,12 +24,15 @@
       <section id="overview" class="page" aria-labelledby="page-title">
         <div class="sectionhead"><div><h2>Начисления</h2><p>Данные по всем объектам недвижимости</p></div><label class="period">Расчётный период <input id="period" type="month" min="0001-01" max="9999-12" disabled></label></div>
         <div class="metrics">
-          <article class="metric primary"><span>К оплате</span><strong>—</strong><small>Нет данных о начислениях</small></article>
-          <article class="metric"><span>Оплачено</span><strong>—</strong><small>Нет данных об оплате</small></article>
-          <article class="metric"><span>Квитанции</span><strong id="document-total">0</strong><small>Оригиналы в локальном архиве</small></article>
+          <article class="metric primary"><span>К оплате по PDF</span><strong id="overview-sum">—</strong><small id="overview-sum-note">Только подтверждённые суммы</small></article>
+          <article class="metric"><span>Нет квитанции</span><strong id="overview-missing">—</strong><small>Действующие лицевые счета</small></article>
+          <article class="metric"><span>Квитанции за месяц</span><strong id="document-total">0</strong><small id="overview-pending">Требуют проверки: —</small></article>
         </div>
-        <section class="panel receipts"><div class="panel-head"><h2>Квитанции</h2><span id="overview-account-count" class="muted">Все объекты</span></div><div class="empty"><div class="document-mark" aria-hidden="true"><div></div><div></div><div></div></div><h3 id="overview-doc-title">Архив квитанций</h3><p>Добавьте PDF и привяжите их к объектам. Начисления пока не распознаются.</p><button class="secondary" id="overview-import">Открыть квитанции</button></div></section>
-        <section class="panel providers"><div class="panel-head"><h2>Поставщики</h2><span id="provider-count" class="muted">—</span></div><ul id="overview-providers"></ul></section>
+        <section class="panel receipts"><div class="panel-head"><h2>Сводка по лицевым счетам</h2><button class="secondary" id="overview-import">Открыть архив</button></div>
+          <div class="document-filters"><label>Объект<select id="overview-property"></select></label><label>Поставщик<select id="overview-provider"></select></label></div>
+          <p id="overview-warning" class="summary-warning muted"></p><div id="overview-rows" class="catalog-list"></div>
+        </section>
+        <section class="panel providers"><div class="panel-head"><h2>Поставщики</h2><span id="overview-account-count" hidden></span><span id="provider-count" class="muted">—</span></div><ul id="overview-providers"></ul></section>
       </section>
       <section id="documents" class="page" hidden aria-labelledby="page-title">
         <section class="panel import-panel">
@@ -44,6 +47,9 @@
           <div class="panel-head"><h2>Локальный архив</h2><span class="muted" id="archive-count">—</span></div>
           <div class="document-filters">
             <label>Объект<select id="document-filter"><option value="">Все объекты</option></select></label>
+            <label>Поставщик<select id="document-provider"></select></label>
+            <label>Месяц<input type="month" id="document-period"></label>
+            <button type="button" class="secondary" id="recognize-all">Распознать новые</button>
             <label><input id="unlinked-only" type="checkbox"> Без привязки к ЛС</label>
             <label><input id="hidden-docs" type="checkbox"> Показать архивные</label>
           </div>
@@ -52,17 +58,24 @@
       </section>
       <dialog id="pdf-dialog" aria-labelledby="pdf-title">
         <div class="pdf-header"><div><h2 id="pdf-title">Просмотр PDF</h2><p id="pdf-name" class="muted"></p></div><button class="secondary" id="pdf-close">Закрыть</button></div>
-        <div class="pdf-controls"><button class="secondary" id="pdf-prev" disabled>←</button><span id="pdf-page">—</span><button class="secondary" id="pdf-next" disabled>→</button><button class="secondary" id="pdf-zoom" disabled>Увеличить</button><button class="secondary" id="pdf-export" disabled>Сохранить PDF</button></div>
+        <div class="pdf-controls"><button class="secondary" id="pdf-prev" disabled>←</button><span id="pdf-page">—</span><button class="secondary" id="pdf-next" disabled>→</button><button class="secondary" id="pdf-zoom" disabled>Увеличить</button><button class="secondary" id="pdf-review">Проверить поля</button><button class="secondary" id="pdf-export" disabled>Сохранить PDF</button></div>
         <div id="pdf-view" class="pdf-view"><p id="pdf-status" role="status">Загрузка…</p><canvas id="pdf-canvas" hidden></canvas></div>
       </dialog>
       <dialog id="link-dialog" aria-labelledby="link-title">
         <form id="link-form">
-          <h2 id="link-title">Привязать квитанцию</h2><p id="link-name" class="muted"></p>
+          <h2 id="link-title">Проверить и привязать квитанцию</h2><p id="link-name" class="muted"></p>
+          <p id="recognition-info" class="muted"></p>
           <div class="edit-fields">
             <label class="field">Объект<select id="link-property"></select></label>
             <label class="field">Лицевой счёт<select id="link-account"></select></label>
             <label class="field">Расчётный период (необязательно)<input type="month" id="link-period" min="0001-01" max="9999-12"></label>
           </div>
+          <div class="edit-fields">
+            <label class="field">К оплате, ₽ (пусто — неизвестно)<input id="review-amount" inputmode="decimal" placeholder="0,00"></label>
+            <label class="field">Начислено за период, ₽ (необязательно)<input id="review-accrued" inputmode="decimal"></label>
+          </div>
+          <label class="archive-filter"><input type="checkbox" id="review-confirm"> Я сверил ЛС, месяц и сумму с PDF</label>
+          <label class="archive-filter"><input type="checkbox" id="review-preferred"> Использовать эту версию в сводке вместо других PDF за этот месяц</label>
           <p id="link-error" role="alert" class="editor-error" hidden></p>
           <div class="dialog-actions"><button type="button" class="secondary" id="link-cancel">Отмена</button><button type="submit" class="action" id="link-save">Сохранить</button></div>
         </form>

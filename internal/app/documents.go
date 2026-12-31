@@ -8,6 +8,7 @@ import (
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
+	"github.com/Lerrmar/Home_Bills/internal/recognition"
 )
 
 func (s *Service) GetDocuments() ([]domain.Document, error) {
@@ -112,6 +113,18 @@ func (s *Service) SetDocumentActive(id int64, active bool) error {
 	defer cancel()
 	if err := s.repo.SetDocumentActive(ctx, id, active); err != nil {
 		return errors.New("Не удалось изменить состояние документа")
+	}
+	return nil
+}
+
+func (s *Service) RecognizeDocument(id int64, text string) error {
+	if s.repo == nil {
+		return errors.New("Локальная база недоступна")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.repo.SaveRecognition(ctx, id, recognition.Parse(text)); err != nil {
+		return errors.New("Не удалось сохранить результат распознавания")
 	}
 	return nil
 }

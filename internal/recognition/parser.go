@@ -1,0 +1,138 @@
+// Package recognition parses local PDF text, never payment barcodes or external data.
+package recognition
+
+import (
+	"github.com/Lerrmar/Home_Bills/internal/domain"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const money = `(-?[0-9]+(?: [0-9]{3})*[,.][0-9]{2})`
+
+var months = []string{"январ[ья]", "феврал[ья]", "март[а]?", "апрел[ья]", "ма[йя]", "июн[ья]", "июл[ья]", "август[а]?", "сентябр[ья]", "октябр[ья]", "ноябр[ья]", "декабр[ья]"}
+
+func unique(text, pattern string, convert func([]string) string) string {
+	var result string
+	for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(text, -1) {
+		v := convert(m)
+		if v == "" {
+			continue
+		}
+		if result != "" && result != v {
+			return ""
+		}
+		result = v
+	}
+	return result
+}
+func first(m []string) string { return m[1] }
+func cents(s string) *int64 {
+	s = strings.NewReplacer(" ", "", ",", ".").Replace(s)
+	part := strings.Split(s, ".")
+	if len(part) != 2 || len(part[1]) != 2 {
+		return nil
+	}
+	n, e := strconv.ParseInt(part[0]+part[1], 10, 64)
+	if e != nil || n < -domain.MaxAmount || n > domain.MaxAmount {
+		return nil
+	}
+	return &n
+}
+func amount(text, pattern string) *int64 {
+	return cents(unique(text, pattern, func(m []string) string {
+		p := cents(m[1])
+		if p == nil {
+			return ""
+		}
+		n := *p
+		sign := ""
+		if n < 0 {
+			sign = "-"
+			n = -n
+		}
+		return sign + strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:]
+	}))
+}
+func Parse(text string) domain.Recognition {
+	r := domain.Recognition{Status: "manual"}
+	if len(text) > 2000000 {
+		return r
+	}
+	t := strings.NewReplacer("ё", "е", "\u00a0", " ", "\u202f", " ", "\r", "").Replace(strings.ToLower(text))
+	// Normalize horizontal spacing, preserving line boundaries for label matching.
+	t = regexp.MustCompile(`[\t ]+`).ReplaceAllString(t, " ")
+	lines := strings.Split(t, "\n")
+	if len(lines) > 55 {
+		lines = lines[:55]
+	}
+	header := strings.Join(lines, "\n")
+	candidates := []struct{ code, marker string }{{"residentid", `бизнес сити дом|resident ?id`}, {"epd47", `еирц ло|lk\.epd47\.ru`}, {"rtk", `теплосетевая компания`}, {"rks", `ркс[-– ]энерго`}}
+	for _, c := range candidates {
+		if regexp.MustCompile(c.marker).MatchString(t) {
+			if r.Provider != "" {
+				return domain.Recognition{Status: "manual"}
+			}
+			r.Provider = c.code
+		}
+	}
+	if r.Provider == "" {
+		return r
+	}
+	r.Status = "partial"
+	periodText := ""
+	switch r.Provider {
+	case "residentid":
+		r.Account = unique(header, `л/с +([0-9]+)`, first)
+		periodText = unique(header, `начислено за +([^\n]+)`, first)
+		r.Accrued = amount(header, `начислено за +[а-я]+ +[0-9]{4} +`+money)
+		v := unique(header, `всего к оплате *:? +(-?[0-9]+(?: [0-9]{3})*) *р\.? *([0-9]{2}) *к`, func(m []string) string { return m[1] + "." + m[2] })
+		r.Amount = cents(v)
+	case "epd47":
+		r.Account = unique(header, `счет на оплату по лс +([0-9]+)`, first)
+		periodText = unique(header, `счет на оплату по лс +[0-9]+ +([^\n]+)`, first)
+		r.Amount = amount(header, `итого к оплате за жку *: +`+money)
+		r.Accrued = amount(header, `начислено за период *: +`+money)
+	case "rtk":
+		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
+		periodText = unique(header, `единый платежный документ за +([^\n]+)`, first)
+		r.Amount = amount(header, `всего к оплате *: +`+money)
+		r.Accrued = amount(header, `начислено в текущем периоде *: +`+money)
+	case "rks":
+		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
+		periodText = unique(header, `(?m)^за +([^\n]+)`, first)
+		// Large boxed total is separate from the label in the PDF text layer.
+		r.Amount = amount(header, `(?m)^сумма к оплате *\n(?:[^\n]*\n){0,7}? *`+money+` *руб\.? *$`)
+		// In the supported layout, the row after the date-of-payment header ends
+		// with current electricity charge, penalties and the payable total.
+		// Confirm the two printed totals agree, otherwise leave payable unknown.
+		row := regexp.MustCompile(`(?m)^дата последней оплаты сумма к оплате, руб *\n[^\n]*\n[^\n]*[0-9]{2}\.[0-9]{2}\.[0-9]{4} +` + money + ` +` + money + ` +` + money + ` *$`).FindStringSubmatch(t)
+		if len(row) == 4 {
+			x, y, z := cents(row[1]), cents(row[2]), cents(row[3])
+			if x != nil && y != nil && *x+*y <= domain.MaxAmount && *x+*y >= -domain.MaxAmount {
+				n := *x + *y
+				r.Accrued = &n
+			}
+			if z != nil && r.Amount != nil && *z != *r.Amount {
+				r.Amount = nil
+			}
+		}
+	}
+	for i, m := range months {
+		v := unique(periodText, m+` +([0-9]{4})`, first)
+		if v != "" {
+			p := v + "-" + strconv.FormatInt(int64(101+i), 10)[1:]
+			if (domain.Preferences{Theme: "system", Period: p}).Validate() == nil {
+				if r.Period != "" && r.Period != p {
+					r.Period = ""
+					break
+				}
+				r.Period = p
+			}
+		}
+	}
+	if r.Account != "" && r.Period != "" && r.Amount != nil {
+		r.Status = "recognized"
+	}
+	return r
+}

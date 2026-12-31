@@ -9,16 +9,21 @@ var ErrDocumentLink = errors.New("Выберите действующий объ
 var ErrAccountHasDocuments = errors.New("Сначала перепривяжите документы этого счёта, прежде чем менять объект")
 
 type Document struct {
-	ID           int64  `json:"id"`
-	SHA256       string `json:"sha256"`
-	OriginalName string `json:"originalName"`
-	Size         int64  `json:"size"`
-	ImportedAt   string `json:"importedAt"`
-	Source       string `json:"source"`
-	PropertyID   *int64 `json:"propertyId"`
-	AccountID    *int64 `json:"accountId"`
-	Period       string `json:"period"`
-	Active       bool   `json:"active"`
+	ID           int64       `json:"id"`
+	SHA256       string      `json:"sha256"`
+	OriginalName string      `json:"originalName"`
+	Size         int64       `json:"size"`
+	ImportedAt   string      `json:"importedAt"`
+	Source       string      `json:"source"`
+	PropertyID   *int64      `json:"propertyId"`
+	AccountID    *int64      `json:"accountId"`
+	Period       string      `json:"period"`
+	Active       bool        `json:"active"`
+	Recognition  Recognition `json:"recognition"`
+	Amount       *int64      `json:"amount"`
+	Accrued      *int64      `json:"accrued"`
+	Confirmed    bool        `json:"confirmed"`
+	Preferred    bool        `json:"preferred"`
 }
 
 type DocumentLink struct {
@@ -26,11 +31,26 @@ type DocumentLink struct {
 	PropertyID *int64 `json:"propertyId"`
 	AccountID  *int64 `json:"accountId"`
 	Period     string `json:"period"`
+	Amount     *int64 `json:"amount"`
+	Accrued    *int64 `json:"accrued"`
+	Confirmed  bool   `json:"confirmed"`
+	Preferred  bool   `json:"preferred"`
 }
 
 func (l DocumentLink) Validate() error {
 	if l.ID <= 0 || (l.PropertyID != nil && *l.PropertyID <= 0) || (l.AccountID != nil && (*l.AccountID <= 0 || l.PropertyID == nil)) {
 		return ErrDocumentLink
+	}
+	for _, v := range []*int64{l.Amount, l.Accrued} {
+		if v != nil && (*v < -MaxAmount || *v > MaxAmount) {
+			return errors.New("Сумма вне допустимого диапазона")
+		}
+	}
+	if l.Confirmed && (l.AccountID == nil || l.Period == "" || l.Amount == nil) {
+		return errors.New("Для подтверждения укажите ЛС, период и сумму к оплате")
+	}
+	if l.Preferred && !l.Confirmed {
+		return errors.New("Сначала подтвердите квитанцию")
 	}
 	return (Preferences{Theme: "system", Period: l.Period}).Validate()
 }

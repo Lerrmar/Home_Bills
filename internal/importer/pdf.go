@@ -37,7 +37,17 @@ func CheckPDF(data []byte) error {
 	}
 	tail := bytes.TrimRight(data, "\x00\t\n\r\f ")
 	if !bytes.HasSuffix(tail, []byte("%%EOF")) {
-		return ErrInvalidPDF
+		// Some EPD exports append a fixed successful empty-response marker.
+		// Accept only this known suffix after an otherwise valid EOF/xref.
+		// The byte slice itself is never altered; SHA-256 covers the entire file.
+		suffix := []byte(`{"result":{"code":0,"message":null},"responseObject":[]}`)
+		if !bytes.HasSuffix(tail, suffix) {
+			return ErrInvalidPDF
+		}
+		tail = bytes.TrimRight(tail[:len(tail)-len(suffix)], "\t\n\r\f ")
+		if !bytes.HasSuffix(tail, []byte("%%EOF")) {
+			return ErrInvalidPDF
+		}
 	}
 	tail = tail[:len(tail)-5]
 	i := bytes.LastIndex(tail, []byte("startxref"))

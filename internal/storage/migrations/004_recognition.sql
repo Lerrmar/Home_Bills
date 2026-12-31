@@ -1,0 +1,11 @@
+ALTER TABLE documents ADD COLUMN recognition_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE documents ADD COLUMN detected_provider TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN detected_account TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN detected_period TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN detected_amount INTEGER;
+ALTER TABLE documents ADD COLUMN detected_accrued INTEGER;
+ALTER TABLE documents ADD COLUMN amount INTEGER;
+ALTER TABLE documents ADD COLUMN accrued INTEGER;
+ALTER TABLE documents ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0 CHECK(confirmed IN (0,1));
+ALTER TABLE documents ADD COLUMN preferred INTEGER NOT NULL DEFAULT 0 CHECK(preferred IN (0,1));
+CREATE UNIQUE INDEX documents_preferred_idx ON documents(account_id,period) WHERE preferred=1;
