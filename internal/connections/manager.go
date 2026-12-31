@@ -44,7 +44,6 @@ type platform interface {
 	removeProfile(string) error
 }
 type Manager struct {
-	researchFields
 	mu       sync.Mutex
 	root     string
 	platform platform

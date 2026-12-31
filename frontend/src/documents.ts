@@ -8,7 +8,8 @@ type DocumentRow={id:number;sha256:string;originalName:string;size:number;import
 type Payment={id:number;documentId:number;accountId:number;period:string;amount:number;paidOn:string;reference:string;note:string;createdAt:string;voidedAt:string;voidReason:string;receiptName:string;receiptSize:number};
 type PaymentInput={documentId:number;amount:number;paidOn:string;reference:string;note:string;allowDuplicate:boolean;allowExcess:boolean};
 type Receipt={name:string;mime:string;data:string};
-type Report={items:{name:string;status:string;message:string;documentId:number}[];added:number;duplicates:number;failed:number;truncated:boolean};
+export type WatchSettings={folder:string;enabled:boolean};
+export type Report={items:{name:string;status:string;message:string;documentId:number}[];added:number;duplicates:number;failed:number;truncated:boolean};
 export type DocumentService={
  GetDocuments():Promise<DocumentRow[]>;
  PaymentQRImage(id:number):Promise<string>;
@@ -24,7 +25,7 @@ export type DocumentService={
  RetryDraftQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
  SetDocumentActive(id:number,active:boolean):Promise<void>;
 };
-export type DesktopService={ExportResearch():Promise<boolean>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
+export type DesktopService={ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;};
 const message=(err:unknown)=>typeof err==='string'?err:err instanceof Error?err.message:'Операция не выполнена';
@@ -216,7 +217,7 @@ async function runImport(fn:()=>Promise<Report>){
  catch(err){reportStatus(message(err),'error');}
  finally{busy=false;render();}
 }
-async function recognizeIDs(ids:number[],retry=false){
+async function recognizeIDs(ids:number[],retry=false,selectPeriod=true){
  let failed=0;
  for(let i=0;i<ids.length;i++){
   reportStatus('Распознаём PDF '+(i+1)+' / '+ids.length+'…');
@@ -226,9 +227,10 @@ async function recognizeIDs(ids:number[],retry=false){
  }
  await refreshDocuments();await refreshCatalog();
  const months=[...new Set(documents.filter(d=>ids.includes(d.id)&&d.period).map(d=>d.period))];
- if(months.length===1&&el<HTMLInputElement>('period').value!==months[0]){const p=el<HTMLInputElement>('period');p.value=months[0];p.dispatchEvent(new Event('change'));}
+ if(selectPeriod&&months.length===1&&el<HTMLInputElement>('period').value!==months[0]){const p=el<HTMLInputElement>('period');p.value=months[0];p.dispatchEvent(new Event('change'));}
  const routed=documents.filter(d=>ids.includes(d.id)&&d.accountId!==null).length;
  reportStatus(failed?'Не удалось сохранить часть результатов.':'Распознано: '+ids.length+' · привязано: '+routed+' · проверьте оставшиеся черновики.',failed?'error':'success');
+ return {failed,routed};
 }
 async function recognizeBatch(ids:number[],retry=false){
  if(busy||!ready||!ids.length)return;busy=true;render();
@@ -485,3 +487,18 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
 }
 export function refreshOverview(){if(ready)renderOverview();}
 export function importDropped(paths:string[]){if(paths.length)void runImport(()=>getService()!.ImportPaths(paths));}
+
+
+// Called only by the single folder polling loop. The same PDF.js/QR pipeline
+// handles manual and watched imports; background processing never changes period.
+export async function processWatched(scan:()=>Promise<{report:Report;pending:number[];waiting:number;message:string}>, update:(s:string)=>void){
+ if(!ready||busy||document.querySelector('dialog[open]'))return;
+ busy=true;let changed=false;
+ try{
+  const result=await scan();
+  update(result.message+' · ожидают записи: '+result.waiting);
+  if(result.report.items?.length){changed=true;showReport(result.report);await refreshDocuments();}
+  if(result.pending.length){changed=true;const recognized=await recognizeIDs(result.pending,false,false);update('Обработано PDF: '+(result.pending.length-recognized.failed)+' · привязано: '+recognized.routed+(recognized.failed?' · ошибки сохранения: '+recognized.failed:'')+' · '+result.message);}
+ }catch(err){update(message(err));}
+ finally{busy=false;if(changed)render();}
+}

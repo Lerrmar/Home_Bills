@@ -16,6 +16,9 @@ import (
 // ImportDocument stores the original bytes and metadata atomically. No filesystem
 // path is persisted and the database uniqueness constraint is the dedup authority.
 func (s *Store) ImportDocument(ctx context.Context, name string, data []byte) (int64, bool, error) {
+	return s.importDocument(ctx, name, data, false)
+}
+func (s *Store) importDocument(ctx context.Context, name string, data []byte, watched bool) (int64, bool, error) {
 	if err := importer.CheckPDF(data); err != nil {
 		return 0, false, err
 	}
@@ -26,6 +29,16 @@ func (s *Store) ImportDocument(ctx context.Context, name string, data []byte) (i
 		return 0, false, err
 	}
 	defer tx.Rollback()
+	if watched {
+		var remembered sql.NullInt64
+		e := tx.QueryRowContext(ctx, "SELECT document_id FROM folder_seen WHERE sha256=?", digest).Scan(&remembered)
+		if e == nil {
+			return remembered.Int64, true, tx.Commit()
+		}
+		if !errors.Is(e, sql.ErrNoRows) {
+			return 0, false, e
+		}
+	}
 	res, err := tx.ExecContext(ctx, "INSERT INTO documents(sha256,original_name,size,imported_at,source) VALUES(?,?,?,?, 'manual') ON CONFLICT(sha256) DO NOTHING", digest, importer.DisplayName(name), len(data), time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
 		return 0, false, err
@@ -39,6 +52,11 @@ func (s *Store) ImportDocument(ctx context.Context, name string, data []byte) (i
 		if err = tx.QueryRowContext(ctx, "SELECT id FROM documents WHERE sha256=?", digest).Scan(&id); err != nil {
 			return 0, false, err
 		}
+		if watched {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO folder_seen(sha256,document_id) VALUES(?,?)", digest, id); err != nil {
+				return 0, false, err
+			}
+		}
 		return id, true, tx.Commit()
 	}
 	id, err := res.LastInsertId()
@@ -47,6 +65,11 @@ func (s *Store) ImportDocument(ctx context.Context, name string, data []byte) (i
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO document_blobs(document_id,content) VALUES(?,?)", id, data); err != nil {
 		return 0, false, err
+	}
+	if watched {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO folder_seen(sha256,document_id) VALUES(?,?)", digest, id); err != nil {
+			return 0, false, err
+		}
 	}
 	return id, false, tx.Commit()
 }

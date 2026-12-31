@@ -1,4 +1,4 @@
-import { mkdirSync, copyFileSync, cpSync, watch } from 'node:fs';
+import { mkdirSync, copyFileSync, cpSync, watch, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const build = () => {
   const result = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc'], {stdio:'inherit'});
@@ -11,5 +11,6 @@ const build = () => {
   for (const d of ['cmaps','standard_fonts']) cpSync(pdf+d,'dist/pdfjs/'+d,{recursive:true});
   copyFileSync(pdf+'LICENSE','dist/pdfjs/LICENSE');
 };
+rmSync('dist', {recursive:true,force:true});
 build();
 if (process.argv.includes('--watch')) { let timeout; watch('src',()=>{clearTimeout(timeout);timeout=setTimeout(build,100);}); }

@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/Lerrmar/Home_Bills/internal/importer"
+	"sync"
 	"time"
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
@@ -11,6 +13,10 @@ import (
 
 type repository interface {
 	Reset(context.Context) error
+	WatchSettings(context.Context) (domain.WatchSettings, error)
+	SaveWatchSettings(context.Context, domain.WatchSettings) error
+	ImportWatchedDocument(context.Context, string, []byte) (int64, bool, error)
+	PendingWatched(context.Context) ([]int64, error)
 	DeleteArchived(context.Context, string, int64) error
 	RetryDraftRouting(context.Context, int64, domain.Recognition, domain.QRAnalysis, string) error
 	Preferences(context.Context) (domain.Preferences, error)
@@ -36,7 +42,11 @@ type repository interface {
 }
 
 // Service exposes local application operations. Native file dialogs are bound separately.
-type Service struct{ repo repository }
+type Service struct {
+	repo    repository
+	watchMu sync.Mutex
+	watcher importer.Watcher
+}
 
 func New(repo repository) *Service { return &Service{repo: repo} }
 

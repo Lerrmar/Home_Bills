@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Lerrmar/Home_Bills/internal/importer"
 	"github.com/Lerrmar/Home_Bills/internal/storage"
 )
 
@@ -15,11 +16,14 @@ func (s *Service) ResetDatabase(confirmation string) error {
 	if s.repo == nil {
 		return errors.New("Локальная база недоступна")
 	}
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if e := s.repo.Reset(ctx); e != nil {
 		return errors.New("Не удалось сбросить базу. Данные не были частично удалены")
 	}
+	s.watcher = importer.Watcher{}
 	return nil
 }
 

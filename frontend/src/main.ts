@@ -1,10 +1,10 @@
 import {initConnections,refreshConnections,type ConnectionService} from "./connections.js";
-import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,type DocumentService,type DesktopService} from "./documents.js";
+import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService} from "./documents.js";
 import {initCatalog, refreshCatalog, catalogBusy, type CatalogService} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
-type Service = CatalogService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void> };
+type Service = CatalogService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void>;GetWatchSettings():Promise<WatchSettings>;SaveWatchSettings(p:WatchSettings):Promise<WatchSettings>;ScanWatchFolder():Promise<{report:Report;pending:number[];waiting:number;message:string}> };
 declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService }; connections?: { Manager?: ConnectionService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const period = el<HTMLInputElement>('period');
@@ -50,10 +50,43 @@ period.addEventListener('change',()=> { if (state) void save({...state.preferenc
 for (const input of document.querySelectorAll<HTMLInputElement>('input[name=theme]')) input.addEventListener('change',()=>{ if (state && input.checked) void save({...state.preferences,theme:input.value as Theme}); });
 reset.addEventListener('click',()=> { if (state) void save({...state.preferences,period:''}); });
 for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) button.addEventListener('click',()=>switchPage(button.dataset.page ?? ''));
+el('import-watch-settings').addEventListener('click',()=>switchPage('settings'));
 el('overview-import').addEventListener('click',()=>switchPage('documents'));
 const resetDialog=el<HTMLDialogElement>('reset-dialog'), resetInput=el<HTMLInputElement>('reset-confirm-text'), resetSubmit=el<HTMLButtonElement>('reset-submit');
 let resetting=false;
-const workActive=()=>busy||documentsBusy()||catalogBusy();
+let watch:WatchSettings={folder:'',enabled:false};
+let watchReady=false,watchBusy=false;
+const workActive=()=>busy||watchBusy||documentsBusy()||catalogBusy();
+function renderWatch(proposed?:boolean){
+ el('watch-path').textContent=watch.folder||'Папка не выбрана';
+ el<HTMLInputElement>('watch-enabled').checked=proposed??watch.enabled;
+ el<HTMLInputElement>('watch-enabled').disabled=!watchReady||watchBusy||!watch.folder;
+ el<HTMLButtonElement>('watch-choose').disabled=!watchReady||watchBusy;
+ el<HTMLButtonElement>('watch-scan').disabled=!watchReady||watchBusy||!watch.enabled;
+}
+function watchStatus(s:string){el('watch-status').textContent=s;}
+async function loadWatch(){
+ try{watch=await bridge()!.GetWatchSettings();watchReady=true;watchStatus(watch.enabled?'Ожидание проверки папки':'Автоимпорт выключен');}
+ catch{watchReady=false;watchStatus('Настройки папки недоступны');}
+ renderWatch();
+}
+async function configureWatch(fn:()=>Promise<WatchSettings>,proposed?:boolean){
+ if(!watchReady||workActive()){renderWatch();return;}
+ watchBusy=true;renderWatch(proposed);
+ try{watch=await fn();watchStatus(watch.enabled?'Ожидание проверки папки':'Автоимпорт выключен');}
+ catch(err){watchStatus(typeof err==='string'?err:err instanceof Error?err.message:'Не удалось сохранить папку');}
+ finally{watchBusy=false;renderWatch();}
+ void pollWatch();
+}
+async function pollWatch(){
+ if(!watchReady||!watch.enabled||workActive()||document.querySelector('dialog[open]'))return;
+ watchBusy=true;renderWatch();
+ try{await processWatched(()=>bridge()!.ScanWatchFolder(),watchStatus);}
+ finally{watchBusy=false;renderWatch();}
+}
+el('watch-choose').addEventListener('click',()=>void configureWatch(()=>window.go!.main!.Desktop!.ChooseWatchFolder()));
+el('watch-enabled').addEventListener('change',()=>{const enabled=el<HTMLInputElement>('watch-enabled').checked;void configureWatch(()=>bridge()!.SaveWatchSettings({...watch,enabled}),enabled);});
+el('watch-scan').addEventListener('click',()=>void pollWatch());
 el('reset-database').addEventListener('click',()=>{
  if(workActive()){report('Дождитесь завершения текущей операции.','error');return;}
  resetInput.value='';resetSubmit.disabled=true;resetDialog.showModal();
@@ -68,14 +101,14 @@ el('reset-form').addEventListener('submit',async e=>{
  let deleted=false;
  try{
   await svc.ResetDatabase(resetInput.value);deleted=true;clearImportReport();
-  state=await svc.Bootstrap();await refreshCatalog();await refreshDocuments();render();resetDialog.close();report('База очищена. Можно импортировать квитанции заново.','success');
+  state=await svc.Bootstrap();await loadWatch();await refreshCatalog();await refreshDocuments();render();resetDialog.close();report('База очищена. Можно импортировать квитанции заново.','success');
  }catch(err){report(deleted?'База очищена. Перезапустите приложение, чтобы обновить интерфейс.':typeof err==='string'?err:err instanceof Error?err.message:'Не удалось сбросить базу.','error');resetDialog.close();}
  finally{busy=false;resetting=false;resetInput.disabled=false;el<HTMLButtonElement>('reset-cancel').disabled=false;setControls();}
 });
 async function start() {
- try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();void pollWatch();window.setInterval(()=>void pollWatch(),5000); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
-initConnections(()=>window.go?.connections?.Manager,()=>window.go?.main?.Desktop?.ExportResearch()??Promise.reject(new Error("Локальный экспорт недоступен.")));
+initConnections(()=>window.go?.connections?.Manager);
 void start();
 export {};

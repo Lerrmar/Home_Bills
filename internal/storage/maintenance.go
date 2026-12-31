@@ -21,7 +21,7 @@ func (s *Store) Reset(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	for _, stmt := range []string{
-		"DELETE FROM payment_receipts", "DELETE FROM payments", "DELETE FROM document_blobs", "DELETE FROM documents",
+		"DELETE FROM folder_seen", "UPDATE folder_watch SET enabled=0,folder='' WHERE id=1", "DELETE FROM payment_receipts", "DELETE FROM payments", "DELETE FROM document_blobs", "DELETE FROM documents",
 		"DELETE FROM accounts", "DELETE FROM property_aliases", "UPDATE properties SET merged_into=NULL", "DELETE FROM properties", "DELETE FROM providers",
 		"INSERT INTO providers(code,name,name_key,website) VALUES ('residentid','Resident ID','resident id','https://my.residentid.ru'),('epd47','ЕИРЦ ЛО','еирц ло','https://lk.epd47.ru'),('rtk','РТК СПб','ртк спб','https://lk.rtk.spb.ru'),('rks','РКС-энерго','ркс-энерго','https://lk.rks-energo.ru')",
 		"UPDATE preferences SET theme='system',period='' WHERE id=1",
@@ -90,6 +90,9 @@ func (s *Store) DeleteArchived(ctx context.Context, kind string, id int64) error
 		}
 	}
 	if kind == "document" {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO folder_seen(sha256,document_id) SELECT sha256,id FROM documents WHERE id=? ON CONFLICT(sha256) DO NOTHING", id); e != nil {
+			return e
+		}
 		if _, e = tx.ExecContext(ctx, "DELETE FROM document_blobs WHERE document_id=?", id); e != nil {
 			return e
 		}

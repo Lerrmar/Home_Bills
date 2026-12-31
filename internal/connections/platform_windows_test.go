@@ -1,7 +1,6 @@
 package connections
 
 import (
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,20 +51,5 @@ func TestWindowsProtectedDirectoryAndLock(t *testing.T) {
 	}
 	if w.protectDir(ordinary) == nil {
 		t.Fatal("unprotected inherited ACL accepted")
-	}
-}
-
-func TestResearchListenerOwnedByProcess(t *testing.T) {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	port := uint16(l.Addr().(*net.TCPAddr).Port)
-	if !verifyListener(port, uint32(os.Getpid())) {
-		t.Fatal("loopback listener not recognized")
-	}
-	if verifyListener(port, uint32(os.Getpid())+1) {
-		t.Fatal("wrong PID accepted")
 	}
 }
