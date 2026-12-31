@@ -101,13 +101,23 @@ func (s *Store) LinkDocument(ctx context.Context, l domain.DocumentLink) error {
 	defer tx.Rollback()
 	var oldProperty, oldAccount *int64
 	var activeDoc bool
-	if err = tx.QueryRowContext(ctx, "SELECT coalesce(a.property_id,d.property_id),d.account_id,d.active FROM documents d LEFT JOIN accounts a ON a.id=d.account_id WHERE d.id=?", l.ID).Scan(&oldProperty, &oldAccount, &activeDoc); err != nil {
+	var oldPeriod string
+	if err = tx.QueryRowContext(ctx, "SELECT coalesce(a.property_id,d.property_id),d.account_id,d.active,d.period FROM documents d LEFT JOIN accounts a ON a.id=d.account_id WHERE d.id=?", l.ID).Scan(&oldProperty, &oldAccount, &activeDoc, &oldPeriod); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
 		return err
 	}
 	same := func(a, b *int64) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+	if !same(oldAccount, l.AccountID) || oldPeriod != l.Period {
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM payments WHERE document_id=? AND voided_at=''", l.ID).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			return domain.ErrDocumentHasPayments
+		}
+	}
 	if !same(oldProperty, l.PropertyID) || !same(oldAccount, l.AccountID) {
 		if l.AccountID != nil {
 			var property int64

@@ -36,3 +36,15 @@ select,dialog input{font:inherit;color:var(--text);background:var(--card);border
 .qr-fields dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .qr-warning{color:#d79026;font-weight:600;overflow-wrap:anywhere}
 .qr-raw{overflow-wrap:anywhere;white-space:pre-wrap}
+.payment-check{white-space:normal;align-items:flex-start;margin:10px 0}
+.payment-check input{flex:0 0 auto;padding:0;width:16px;height:16px;margin:1px 0 0}
+.payment-check[hidden]{display:none}
+.payment-state{font-size:13px;font-weight:650;margin-top:5px;color:var(--accent)}
+.payment-state.unpaid{color:var(--muted)}
+.payment-state.partial,.payment-state.excess{color:#d79026}
+#payment-dialog,#void-payment-dialog{overflow-y:auto}
+#receipt-image{display:block;max-width:100%;height:auto;margin:auto}
+#receipt-image[hidden]{display:none}
+@media(min-width:901px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px) and (min-width:641px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.sidebar nav{flex-wrap:wrap}}

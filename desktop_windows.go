@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Lerrmar/Home_Bills/internal/app"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
@@ -82,6 +83,70 @@ func (d *Desktop) ExportPDF(id int64) (bool, error) {
 	if err != nil || closeErr != nil {
 		_ = os.Remove(path)
 		return false, errors.New("Не удалось сохранить оригинал")
+	}
+	return true, nil
+}
+
+var receiptFilters = []runtime.FileFilter{{DisplayName: "Банковские чеки (*.pdf;*.png;*.jpg;*.jpeg)", Pattern: "*.pdf;*.png;*.jpg;*.jpeg"}}
+
+func (d *Desktop) ChooseReceipt(id int64) (bool, error) {
+	if d.ctx == nil {
+		return false, errors.New("Окно приложения недоступно")
+	}
+	path, err := runtime.OpenFileDialog(d.ctx, runtime.OpenDialogOptions{Title: "Выберите банковский чек", Filters: receiptFilters})
+	if err != nil {
+		return false, errors.New("Не удалось открыть диалог выбора чека")
+	}
+	if path == "" {
+		return false, nil
+	}
+	if err = d.svc.AttachReceiptPath(id, path); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+func (d *Desktop) ExportReceipt(id int64) (bool, error) {
+	if d.ctx == nil {
+		return false, errors.New("Окно приложения недоступно")
+	}
+	r, err := d.svc.ReadReceipt(id)
+	if err != nil {
+		return false, err
+	}
+	ext := map[string]string{"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}[r.MIME]
+	if ext == "" {
+		return false, errors.New("Неизвестный формат чека")
+	}
+	path, err := runtime.SaveFileDialog(d.ctx, runtime.SaveDialogOptions{Title: "Сохранить оригинал чека", DefaultFilename: "HomeBills-receipt" + ext, Filters: receiptFilters})
+	if err != nil {
+		return false, errors.New("Не удалось открыть диалог сохранения")
+	}
+	if path == "" {
+		return false, nil
+	}
+	if filepath.Ext(path) == "" {
+		path += ext
+	}
+	actual := strings.ToLower(filepath.Ext(path))
+	if !importer.LocalPath(path) || (actual != ext && !(ext == ".jpg" && actual == ".jpeg")) {
+		return false, errors.New("Выберите локальный файл с расширением " + ext)
+	}
+	data, err := base64.StdEncoding.DecodeString(r.Data)
+	if err != nil {
+		return false, errors.New("Не удалось прочитать оригинал чека")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return false, errors.New("Выберите новое имя: существующие файлы не перезаписываются")
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return false, errors.New("Не удалось сохранить чек")
 	}
 	return true, nil
 }

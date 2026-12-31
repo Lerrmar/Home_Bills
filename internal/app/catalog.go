@@ -22,7 +22,7 @@ func (s *Service) GetCatalog() (domain.Catalog, error) {
 }
 
 func safeCatalogError(err error) error {
-	for _, known := range []error{domain.ErrNotFound, domain.ErrDuplicate, domain.ErrInactiveParent, domain.ErrAccountHasDocuments} {
+	for _, known := range []error{domain.ErrNotFound, domain.ErrDuplicate, domain.ErrInactiveParent, domain.ErrAccountHasDocuments, domain.ErrAccountHasPayments} {
 		if errors.Is(err, known) {
 			return known
 		}

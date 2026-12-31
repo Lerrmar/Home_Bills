@@ -23,6 +23,11 @@ type repository interface {
 	SetDocumentActive(context.Context, int64, bool) error
 	SaveRecognition(context.Context, int64, domain.Recognition) error
 	SaveRecognitionQR(context.Context, int64, domain.Recognition, domain.QRAnalysis) error
+	Payments(context.Context) ([]domain.Payment, error)
+	AddPayment(context.Context, domain.PaymentInput) (int64, error)
+	VoidPayment(context.Context, int64, string) error
+	AttachReceipt(context.Context, int64, string, []byte) error
+	ReceiptBytes(context.Context, int64) (string, string, []byte, error)
 }
 
 // Service exposes local application operations. Native file dialogs are bound separately.

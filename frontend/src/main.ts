@@ -26,10 +26,10 @@ function render() {
 }
 const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
- if (!['overview','settings','catalog','documents'].includes(page)) return;
- for (const id of ['overview','settings','catalog','documents']) el(id).hidden = id !== page;
- if(page==='documents'||page==='overview')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
- el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : 'Настройки';
+ if (!['overview','settings','catalog','documents','payments'].includes(page)) return;
+ for (const id of ['overview','settings','catalog','documents','payments']) el(id).hidden = id !== page;
+ if(page==='documents'||page==='overview'||page==='payments')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
+ el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
   const active = button.dataset.page === page; button.classList.toggle('active',active);
   if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');

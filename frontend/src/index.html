@@ -13,10 +13,11 @@
       <nav aria-label="Разделы">
         <button class="nav active" data-page="overview" aria-current="page">Обзор</button>
         <button class="nav" data-page="documents">Квитанции</button>
+        <button class="nav" data-page="payments">Платежи</button>
         <button class="nav" data-page="catalog">Объекты и счета</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.5.1</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.6</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Без подключения к поставщикам</div></header>
@@ -24,7 +25,9 @@
       <section id="overview" class="page" aria-labelledby="page-title">
         <div class="sectionhead"><div><h2>Начисления</h2><p>Данные по всем объектам недвижимости</p></div><label class="period">Расчётный период <input id="period" type="month" min="0001-01" max="9999-12" disabled></label></div>
         <div class="metrics">
-          <article class="metric primary"><span>К оплате по PDF</span><strong id="overview-sum">—</strong><small id="overview-sum-note">Только подтверждённые суммы</small></article>
+          <article class="metric"><span>К оплате по PDF</span><strong id="overview-sum">—</strong><small id="overview-sum-note">Положительные суммы подтверждённых PDF</small></article>
+          <article class="metric"><span>Учтено вручную</span><strong id="overview-paid">—</strong><small>По подтверждённым квитанциям</small></article>
+          <article class="metric primary"><span>Осталось по учёту</span><strong id="overview-remaining">—</strong><small id="overview-remaining-note">Не баланс поставщика</small></article>
           <article class="metric"><span>Нет квитанции</span><strong id="overview-missing">—</strong><small>Действующие лицевые счета</small></article>
           <article class="metric"><span>Квитанции за месяц</span><strong id="document-total">0</strong><small id="overview-pending">Требуют проверки: —</small></article>
         </div>
@@ -59,7 +62,7 @@
       <dialog id="pdf-dialog" aria-labelledby="pdf-title">
         <div class="pdf-header"><div><h2 id="pdf-title">Просмотр PDF</h2><p id="pdf-name" class="muted"></p></div><button class="secondary" id="pdf-close">Закрыть</button></div>
         <div class="pdf-controls"><button class="secondary" id="pdf-prev" disabled>←</button><span id="pdf-page">—</span><button class="secondary" id="pdf-next" disabled>→</button><button class="secondary" id="pdf-zoom" disabled>Увеличить</button><button class="secondary" id="pdf-review">Проверить поля</button><button class="secondary" id="pdf-export" disabled>Сохранить PDF</button></div>
-        <div id="pdf-view" class="pdf-view"><p id="pdf-status" role="status">Загрузка…</p><canvas id="pdf-canvas" hidden></canvas></div>
+        <div id="pdf-view" class="pdf-view"><p id="pdf-status" role="status">Загрузка…</p><canvas id="pdf-canvas" hidden></canvas><img id="receipt-image" alt="Банковский чек" hidden></div>
       </dialog>
       <dialog id="link-dialog" aria-labelledby="link-title">
         <form id="link-form">
@@ -84,6 +87,46 @@
       <dialog id="doc-archive-dialog" aria-labelledby="doc-archive-title">
         <h2 id="doc-archive-title">Скрыть квитанцию?</h2><p>Оригинал останется в локальном архиве. Его можно восстановить.</p>
         <div class="dialog-actions archive-actions"><button class="secondary" id="doc-archive-cancel">Отмена</button><button class="action" id="doc-archive-confirm">Скрыть</button></div>
+      </dialog>
+      <section id="payments" class="page" hidden aria-labelledby="page-title">
+        <div class="sectionhead"><div><h2>История платежей</h2><p>Записи о фактических платежах, внесённые вручную. Не подтверждение поставщика.</p></div></div>
+        <section class="panel">
+          <div class="panel-head"><h2>Операции</h2><span class="muted" id="payments-count">—</span></div>
+          <div class="document-filters">
+            <label>Объект<select id="payment-property"></select></label>
+            <label>Поставщик<select id="payment-provider"></select></label>
+            <label>Месяц счёта<input id="payment-period-filter" type="month"></label>
+            <label><input id="payment-show-void" type="checkbox"> Показать отменённые</label>
+          </div>
+          <div id="payments-list" class="catalog-list"></div>
+        </section>
+      </section>
+      <dialog id="payment-dialog" aria-labelledby="payment-title">
+        <form id="payment-form">
+          <h2 id="payment-title">Записать совершённый платёж</h2>
+          <p id="payment-target" class="muted"></p><p id="payment-balance"></p>
+          <div class="edit-fields">
+            <label class="field">Сумма платежа, ₽<input id="payment-amount" inputmode="decimal" required></label>
+            <label class="field">Дата фактической оплаты<input id="payment-date" type="date" required></label>
+            <label class="field">Номер банковской операции (необязательно)<input id="payment-reference" maxlength="120"></label>
+            <label class="field">Примечание (необязательно)<input id="payment-note" maxlength="500"></label>
+          </div>
+          <label class="archive-filter payment-check" id="payment-excess-label" hidden><input type="checkbox" id="payment-excess"> Подтверждаю сумму сверх остатка по этому PDF</label>
+          <label class="archive-filter payment-check" id="payment-duplicate-label" hidden><input type="checkbox" id="payment-duplicate"> Это отдельный платёж, а не дубликат</label>
+          <label class="archive-filter payment-check"><input type="checkbox" id="payment-actual" required> Я уже совершил этот платёж в банке</label>
+          <p class="muted">Чек можно прикрепить к записи после сохранения. Деньги не будут списаны.</p>
+          <p id="payment-error" class="editor-error" role="alert" hidden></p>
+          <div class="dialog-actions"><button type="button" class="secondary" id="payment-cancel">Отмена</button><button type="submit" class="action" id="payment-save">Записать платёж</button></div>
+        </form>
+      </dialog>
+      <dialog id="void-payment-dialog" aria-labelledby="void-payment-title">
+        <form id="void-payment-form">
+          <h2 id="void-payment-title">Отменить запись платежа?</h2>
+          <p id="void-payment-info"></p><p>Запись и чек останутся в истории, сумма будет исключена из учёта. Это не возврат средств в банке.</p>
+          <div class="edit-fields"><label class="field">Причина отмены<input id="void-payment-reason" required maxlength="300"></label></div>
+          <p id="void-payment-error" class="editor-error" role="alert" hidden></p>
+          <div class="dialog-actions"><button type="button" class="secondary" id="void-payment-cancel">Назад</button><button type="submit" class="action" id="void-payment-save">Отменить запись</button></div>
+        </form>
       </dialog>
       <section id="catalog" class="page" hidden aria-labelledby="page-title">
         <div class="sectionhead catalog-toolbar"><div><h2>Справочники</h2><p>Данные хранятся только на этом компьютере.</p></div><label class="archive-filter"><input type="checkbox" id="show-archived" disabled> Показать архивные</label></div>

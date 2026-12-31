@@ -98,7 +98,7 @@ func (s *Service) LinkDocument(l domain.DocumentLink) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, domain.ErrDocumentLink) || errors.Is(err, domain.ErrNotFound) {
+	if errors.Is(err, domain.ErrDocumentLink) || errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrDocumentHasPayments) {
 		return err
 	}
 	return errors.New("Не удалось сохранить привязку")

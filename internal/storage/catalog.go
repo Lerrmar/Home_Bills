@@ -155,6 +155,12 @@ func (s *Store) SaveAccount(ctx context.Context, a domain.Account) (int64, error
 	}
 	if a.ID != 0 {
 		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM payments p JOIN accounts a ON p.account_id=a.id WHERE a.id=? AND (a.property_id<>? OR a.provider_id<>? OR a.external_account_number<>? OR a.namespace<>?)", a.ID, a.PropertyID, a.ProviderID, a.Number, a.Namespace).Scan(&count); err != nil {
+			return 0, err
+		}
+		if count > 0 {
+			return 0, domain.ErrAccountHasPayments
+		}
 		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM documents d JOIN accounts old ON old.id=d.account_id WHERE old.id=? AND old.property_id<>?", a.ID, a.PropertyID).Scan(&count); err != nil {
 			return 0, err
 		}
