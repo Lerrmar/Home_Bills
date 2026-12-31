@@ -18,7 +18,7 @@
         <button class="nav" data-page="connections">Подключения</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.2.2</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.2.2.3</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Синхронизация пока не подключена</div></header>
@@ -155,6 +155,18 @@
         <section class="panel settings-panel"><h2>Вход в личные кабинеты</h2><p>Кабинеты открываются в отдельном окне Microsoft Edge, каждый со своим локальным профилем. Вводите пароль, код и CAPTCHA только на официальном сайте. Профиль может сохранить сеанс, если сайт это разрешает.</p><p>При первом входе проверьте в Edge на странице <strong>edge://version</strong>, что путь профиля находится в <strong>HomeBills.BrowserProfiles</strong> и папке выбранного поставщика. Не включайте синхронизацию Edge и сохранение паролей. Если путь отличается, закройте окно и не вводите данные.</p><p>Статус входа отмечается вручную, не запрашивается у сайта. Автоматическое скачивание и проверка оплаты пока не подключены.</p></section>
         <div id="connection-message" class="status" role="status" hidden></div>
         <section class="panel"><div class="panel-head"><h2>Поставщики</h2><button class="secondary connection-refresh" id="connection-refresh">Обновить статус</button></div><div id="connection-list" class="catalog-list"></div></section>
+        <dialog id="research-dialog" aria-labelledby="research-title">
+          <h2 id="research-title">Исследование сайта</h2><p id="research-provider"></p>
+          <p>Открывается отдельный профиль Edge с временной локальной отладкой. До записи проверьте профиль на edge://version и наличие сохранённой авторизации. Если вход истёк, остановите исследование и войдите обычным способом.</p>
+          <p>Во время записи не вводите логины, пароли, коды, не меняйте настройки, не оплачивайте. Записываются только структурные селекторы, известные категории элементов и события скачивания, без содержимого страниц и файлов.</p>
+          <p>CDP не защищён отдельным паролем: не запускайте недоверенные локальные программы, пока открыто исследование. По окончании исследовательский браузер закроется.</p>
+          <div class="status" id="research-status" role="status"></div>
+          <p><strong id="research-phase">Ожидание запуска</strong> · событий: <span id="research-count">0</span></p>
+          <div class="research-actions"><button type="button" class="action" id="research-launch">Открыть исследование</button><button type="button" class="action" id="research-record" disabled>Начать запись</button><button type="button" class="secondary" id="research-stop" disabled>Остановить</button></div>
+          <div class="research-actions"><button type="button" class="secondary" id="research-preview" disabled>Предпросмотр JSON</button><button type="button" class="secondary" id="research-export" disabled>Экспорт JSON</button></div>
+          <div id="research-json-wrap" hidden><label class="field">Обезличенный отчёт<textarea id="research-json" readonly spellcheck="false" rows="12"></textarea></label></div>
+          <div class="dialog-actions archive-actions"><button type="button" class="secondary" id="research-close">Закрыть</button></div>
+        </dialog>
         <dialog id="connection-forget" aria-labelledby="connection-forget-title"><form id="connection-forget-form"><h2 id="connection-forget-title">Удалить профиль?</h2><p id="connection-forget-name"></p><p>Будут удалены локальные cookies, кэш и настройки браузера этого поставщика. Это не выход на сервере. Закройте все окна и фоновые процессы Edge. База квитанций и платежей останется без изменений.</p><label class="field reset-field">Введите УДАЛИТЬ<input id="connection-confirm" autocomplete="off" required></label><div class="dialog-actions archive-actions"><button type="button" class="secondary" id="connection-forget-cancel">Отмена</button><button type="submit" class="danger-button" id="connection-forget-submit" disabled>Удалить профиль</button></div></form></dialog>
       </section>
       <section id="settings" class="page" hidden aria-labelledby="page-title">

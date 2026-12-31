@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 
@@ -24,14 +25,16 @@ func main() {
 			svc = app.New(db)
 		}
 	}
-	desktop := &Desktop{svc: svc}
+	manager := connections.NewWindowsManager()
+	desktop := &Desktop{svc: svc, connections: manager}
 	// If storage fails, still start the window: Bootstrap surfaces a safe error.
 	if err := wails.Run(&options.App{
 		Title: "Home Bills", Width: 1120, Height: 760, MinWidth: 720, MinHeight: 540,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		BackgroundColour: options.NewRGB(244, 247, 246),
-		Bind:             []interface{}{svc, desktop, connections.NewWindowsManager()},
+		Bind:             []interface{}{svc, desktop, manager},
 		OnStartup:        desktop.startup,
+		OnShutdown:       func(_ context.Context) { _ = manager.StopResearch() },
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: false},
 		Windows:          &windows.Options{WebviewIsTransparent: false, WindowIsTranslucent: false},
 	}); err != nil {

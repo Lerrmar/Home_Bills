@@ -9,14 +9,16 @@ import (
 	"strings"
 
 	"github.com/Lerrmar/Home_Bills/internal/app"
+	"github.com/Lerrmar/Home_Bills/internal/connections"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type Desktop struct {
-	ctx context.Context
-	svc *app.Service
+	ctx         context.Context
+	svc         *app.Service
+	connections *connections.Manager
 }
 
 func (d *Desktop) startup(ctx context.Context) { d.ctx = ctx }
@@ -147,6 +149,44 @@ func (d *Desktop) ExportReceipt(id int64) (bool, error) {
 	if err != nil || closeErr != nil {
 		_ = os.Remove(path)
 		return false, errors.New("Не удалось сохранить чек")
+	}
+	return true, nil
+}
+
+// ExportResearch writes only the immutable, already-previewed typed report.
+func (d *Desktop) ExportResearch() (bool, error) {
+	if d.ctx == nil || d.connections == nil {
+		return false, errors.New("Окно приложения недоступно")
+	}
+	report, err := d.connections.ResearchExportData()
+	if err != nil {
+		return false, err
+	}
+	path, err := runtime.SaveFileDialog(d.ctx, runtime.SaveDialogOptions{Title: "Сохранить обезличенный отчёт", DefaultFilename: "HomeBills-research.json", Filters: []runtime.FileFilter{{DisplayName: "JSON (*.json)", Pattern: "*.json"}}})
+	if err != nil {
+		return false, errors.New("Не удалось открыть диалог сохранения")
+	}
+	if path == "" {
+		return false, nil
+	}
+	if filepath.Ext(path) == "" {
+		path += ".json"
+	}
+	if !importer.LocalPath(path) || !strings.EqualFold(filepath.Ext(path), ".json") {
+		return false, errors.New("Выберите локальный файл JSON")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return false, errors.New("Выберите новое имя файла; существующий файл не перезаписывается")
+	}
+	_, err = f.WriteString(report)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return false, errors.New("Не удалось сохранить отчёт")
 	}
 	return true, nil
 }

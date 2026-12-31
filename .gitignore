@@ -42,3 +42,6 @@ Thumbs.db
 HomeBills.BrowserProfiles/
 connection.json
 manager.lock
+
+# Research reports (local only)
+HomeBills-research*.json

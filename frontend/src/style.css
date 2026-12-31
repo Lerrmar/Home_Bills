@@ -77,3 +77,8 @@ select,dialog input{font:inherit;color:var(--text);background:var(--card);border
 .connection-refresh{margin:0;padding:7px 10px}
 #connections .settings-panel p{overflow-wrap:anywhere}
 @media(max-width:850px){.connection-actions{max-width:100%}}
+#research-dialog{width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow-y:auto}
+#research-dialog .status{margin:12px 0}
+.research-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.research-actions .secondary{margin:0;padding:8px 11px}
+#research-json{font:12px ui-monospace,Consolas,monospace;width:100%;resize:vertical;min-height:110px;max-height:35vh;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px}

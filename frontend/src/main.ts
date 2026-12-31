@@ -76,6 +76,6 @@ async function start() {
  try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
-initConnections(()=>window.go?.connections?.Manager);
+initConnections(()=>window.go?.connections?.Manager,()=>window.go?.main?.Desktop?.ExportResearch()??Promise.reject(new Error("Локальный экспорт недоступен.")));
 void start();
 export {};
