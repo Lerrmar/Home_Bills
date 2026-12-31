@@ -16,11 +16,13 @@ var (
 )
 
 type Property struct {
-	ID      int64    `json:"id"`
-	Name    string   `json:"name"`
-	Address string   `json:"address"`
-	Area    *float64 `json:"area"`
-	Active  bool     `json:"active"`
+	ID         int64    `json:"id"`
+	Name       string   `json:"name"`
+	Address    string   `json:"address"`
+	Area       *float64 `json:"area"`
+	MergedInto *int64   `json:"mergedInto"`
+	Aliases    []string `json:"aliases"`
+	Active     bool     `json:"active"`
 }
 
 type Provider struct {

@@ -1,10 +1,11 @@
-export type Property = {id:number; name:string; address:string; area:number|null; active:boolean};
+export type Property = {id:number; name:string; address:string; area:number|null; active:boolean; mergedInto?:number|null; aliases?:string[]};
 export type Provider = {id:number; code:string; name:string; website:string; active:boolean};
 export type Account = {id:number; propertyId:number; providerId:number; number:string; namespace:string; label:string; active:boolean};
 export type Catalog = {properties:Property[]; providers:Provider[]; accounts:Account[]};
 export type CatalogService = {
  GetCatalog():Promise<Catalog>;
  SaveProperty(p:Property):Promise<number>;
+ MergeProperties(source:number,target:number):Promise<void>;
  SaveProvider(p:Provider):Promise<number>;
  SaveAccount(a:Account):Promise<number>;
 };
@@ -44,7 +45,24 @@ function row(title:string, details:string[], active:boolean, kind:Kind, item:Ent
  if(kind==='account' && !item.active && (!propertyBy((item as Account).propertyId)?.active || !providerBy((item as Account).providerId)?.active)){
   archive.disabled=true; archive.title='Сначала восстановите объект и поставщика';
  }
- actions.append(edit,archive);r.append(info,actions);return r;
+ if(kind==='property'){
+  const p=item as Property;
+  if(p.mergedInto){actions.replaceChildren(node('span','Объединён с: '+(propertyBy(p.mergedInto)?.name??'объектом'),'archive-badge'));}
+  else if(p.active){
+   actions.append(edit,archive);
+   const targets=data?.properties.filter(x=>x.active&&x.id!==p.id)??[];
+   if(targets.length){
+    r.draggable=true;r.classList.add('merge-source');
+    r.title='Перетащите на другой объект, чтобы объединить';
+    r.addEventListener('dragstart',e=>{if(saving){e.preventDefault();return;}e.dataTransfer?.setData('application/x-homebills-property',String(p.id));if(e.dataTransfer)e.dataTransfer.effectAllowed='move';});
+    r.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('application/x-homebills-property')){e.preventDefault();e.stopPropagation();r.classList.add('merge-target');e.dataTransfer.dropEffect='move';}});
+    r.addEventListener('dragleave',()=>r.classList.remove('merge-target'));
+    r.addEventListener('drop',e=>{r.classList.remove('merge-target');const id=Number(e.dataTransfer?.getData('application/x-homebills-property'));if(id){e.preventDefault();e.stopPropagation();if(id!==p.id)void merge(id,p.id);}});
+    const select=node('select');select.setAttribute('aria-label','Объединить '+p.name+' с объектом');select.add(new Option('Объединить с…',''));for(const x of targets)select.add(new Option(x.name,String(x.id)));
+    select.disabled=saving;select.addEventListener('change',()=>{const id=Number(select.value);select.value='';if(id)void merge(p.id,id);});actions.append(select);
+   }
+  }else actions.append(edit,archive);
+ }else actions.append(edit,archive);r.append(info,actions);return r;
 }
 function empty(target:HTMLElement,message:string){target.append(node('p',message,'list-empty'));}
 function count(id:string, active:number,total:number){el(id).textContent=active+' действующих'+(total>active?' · '+(total-active)+' в архиве':'');}
@@ -68,7 +86,7 @@ function render(){
  const props=group.properties.filter(p=>p.active||archiveVisible());
  const providers=group.providers.filter(p=>p.active||archiveVisible());
  const accounts=group.accounts.filter(a=>(effective(a)||archiveVisible())&&(!filter.value||String(a.propertyId)===filter.value));
- for(const p of props)propList.append(row(p.name,[p.address,p.area===null?'':p.area.toLocaleString('ru-RU')+' м²',group.accounts.filter(a=>a.propertyId===p.id&&effective(a)).length+' действующих ЛС'],p.active,'property',p));
+ for(const p of props)propList.append(row(p.name,[p.address,...(p.aliases?.filter(a=>a!==p.address).map(a=>'Другой адрес: '+a)??[]),p.area===null?'':p.area.toLocaleString('ru-RU')+' м²',group.accounts.filter(a=>a.propertyId===p.id&&effective(a)).length+' действующих ЛС'],p.active,'property',p));
  for(const p of providers)providerList.append(row(p.name,[p.website,group.accounts.filter(a=>a.providerId===p.id&&effective(a)).length+' действующих ЛС'],p.active,'provider',p));
  for(const a of accounts)accountList.append(row(a.number+(a.label?' · '+a.label:''),[propertyBy(a.propertyId)?.name??'Объект недоступен',providerBy(a.providerId)?.name??'Поставщик недоступен',a.namespace],effective(a),'account',a,a.active?'Родитель в архиве':'В архиве'));
  if(!props.length)empty(propList,'Добавьте первый объект недвижимости.');
@@ -128,7 +146,7 @@ async function persist(kind:Kind,entry:Entry){
  else if(kind==='provider')await svc.SaveProvider(entry as Provider);
  else await svc.SaveAccount(entry as Account);
 }
-async function refresh(){
+export async function refreshCatalog(){
  const svc=bridge();if(!svc)throw new Error('Локальное приложение недоступно');
  data=await svc.GetCatalog();render();
 }
@@ -143,6 +161,14 @@ function confirmArchive(message:string):Promise<boolean>{
 }
 el('archive-cancel').addEventListener('click',()=>el<HTMLDialogElement>('archive-dialog').close('cancel'));
 el('archive-confirm').addEventListener('click',()=>el<HTMLDialogElement>('archive-dialog').close('confirm'));
+async function merge(source:number,target:number){
+ if(saving||!data)return;
+ const a=propertyBy(source),b=propertyBy(target);if(!a?.active||!b?.active||a.id===b.id)return;
+ if(!await confirmArchive('Объединить «'+a.name+'» с «'+b.name+'»? Все ЛС и история перейдут в целевой объект. Старый адрес запомнится. Отмена возможна только из резервной копии.'))return;
+ saving=true;render();
+ try{await bridge()!.MergeProperties(source,target);await refreshCatalog();report('Объекты объединены. ЛС, документы и платежи сохранены.','success');}
+ catch(err){report(errorText(err),'error');}finally{saving=false;render();}
+}
 async function toggle(kind:Kind,entry:Entry){
  if(saving||!data)return;
  const childWarning=kind!=='account'&&entry.active?' Связанные счета будут скрыты, но не удалены.':'';
@@ -150,7 +176,7 @@ async function toggle(kind:Kind,entry:Entry){
  saving=true;render();
  try{await persist(kind,{...entry,active:!entry.active});}
  catch(err){report(errorText(err),'error');saving=false;render();return;}
- try{await refresh();report('Справочники обновлены.','success');}
+ try{await refreshCatalog();report('Справочники обновлены.','success');}
  catch{data=undefined;report('Запись сохранена, но не удалось обновить список. Перезапустите приложение.','error');}
  finally{saving=false;render();}
 }
@@ -166,7 +192,7 @@ form.addEventListener('submit',async e=>{
  try{await persist(kind,next);}
  catch(err){el('editor-error').textContent=errorText(err);el('editor-error').hidden=false;saving=false;el<HTMLButtonElement>('save-edit').disabled=false;el<HTMLButtonElement>('cancel-edit').disabled=false;render();return;}
  dialog.close();
- try{await refresh();report('Запись сохранена.','success');}
+ try{await refreshCatalog();report('Запись сохранена.','success');}
  catch{data=undefined;report('Запись сохранена, но список недоступен. Перезапустите приложение.','error');}
  finally{saving=false;el<HTMLButtonElement>('save-edit').disabled=false;el<HTMLButtonElement>('cancel-edit').disabled=false;render();}
 });
@@ -180,5 +206,5 @@ el('account-filter').addEventListener('change',render);
 
 export async function initCatalog(getService:()=>CatalogService|undefined,showReport:typeof report){
  bridge=getService;report=showReport;
- try{await refresh();}catch(err){data=undefined;render();throw err;}
+ try{await refreshCatalog();}catch(err){data=undefined;render();throw err;}
 }

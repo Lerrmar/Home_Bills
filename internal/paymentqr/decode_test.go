@@ -51,3 +51,18 @@ func TestDecodeMultiplePNG(t *testing.T) {
 		t.Fatal("invalid image accepted")
 	}
 }
+
+func TestRenderOriginalUnicodePayload(t *testing.T) {
+	raw := "ST00012|Name=Тестовый получатель|PersAcc=000001|PaymPeriod=012025|Sum=12345|PayerAddress=г. Примерск"
+	encoded, e := Render(raw)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got, e := DecodePNG(encoded)
+	if e != nil || len(got) != 1 || got[0] != raw {
+		t.Fatal("roundtrip", e)
+	}
+	if _, e = Render("https://example.invalid/"); e == nil {
+		t.Fatal("URL rendered")
+	}
+}

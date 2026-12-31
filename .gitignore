@@ -33,3 +33,7 @@ coverage.out
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local-only UI harness and private test samples
+.ui-check/
+.private-bills/

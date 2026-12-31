@@ -9,22 +9,25 @@ var ErrDocumentLink = errors.New("Выберите действующий объ
 var ErrAccountHasDocuments = errors.New("Сначала перепривяжите документы этого счёта, прежде чем менять объект")
 
 type Document struct {
-	ID           int64       `json:"id"`
-	SHA256       string      `json:"sha256"`
-	OriginalName string      `json:"originalName"`
-	Size         int64       `json:"size"`
-	ImportedAt   string      `json:"importedAt"`
-	Source       string      `json:"source"`
-	PropertyID   *int64      `json:"propertyId"`
-	AccountID    *int64      `json:"accountId"`
-	Period       string      `json:"period"`
-	Active       bool        `json:"active"`
-	Recognition  Recognition `json:"recognition"`
-	QR           QRAnalysis  `json:"qr"`
-	Amount       *int64      `json:"amount"`
-	Accrued      *int64      `json:"accrued"`
-	Confirmed    bool        `json:"confirmed"`
-	Preferred    bool        `json:"preferred"`
+	ID                 int64       `json:"id"`
+	SHA256             string      `json:"sha256"`
+	OriginalName       string      `json:"originalName"`
+	Size               int64       `json:"size"`
+	ImportedAt         string      `json:"importedAt"`
+	Source             string      `json:"source"`
+	PropertyID         *int64      `json:"propertyId"`
+	AccountID          *int64      `json:"accountId"`
+	Period             string      `json:"period"`
+	Active             bool        `json:"active"`
+	Recognition        Recognition `json:"recognition"`
+	QR                 QRAnalysis  `json:"qr"`
+	Amount             *int64      `json:"amount"`
+	Accrued            *int64      `json:"accrued"`
+	Confirmed          bool        `json:"confirmed"`
+	Preferred          bool        `json:"preferred"`
+	ConfirmationSource string      `json:"confirmationSource"`
+	AutoStatus         string      `json:"autoStatus"`
+	DetectedAddress    string      `json:"detectedAddress"`
 }
 
 type DocumentLink struct {

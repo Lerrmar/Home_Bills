@@ -53,6 +53,7 @@ func Parse(input domain.QRInput) domain.PaymentQR {
 		return c
 	}
 	c.Format = "ST00012"
+	c.Raw = input.Text
 	for _, part := range strings.Split(s, "|")[1:] {
 		k, v, ok := strings.Cut(part, "=")
 		k = strings.ToLower(strings.TrimSpace(k))

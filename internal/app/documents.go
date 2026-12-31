@@ -152,8 +152,96 @@ func (s *Service) RecognizeDocumentQR(id int64, text, status string, codes []dom
 	q := paymentqr.Analyze(r, status, codes)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.repo.SaveRecognitionQR(ctx, id, r, q); err != nil {
+	address := recognition.PremisesAddress(text, r.Provider)
+	for _, c := range q.Codes {
+		if c.Format == "ST00012" && c.Fields["payeraddress"] != "" && len(q.Warnings) == 0 {
+			address = domain.CleanAddress(c.Fields["payeraddress"])
+		}
+	}
+	if err := s.repo.RecognizeAndRoute(ctx, id, r, q, address); err != nil {
 		return errors.New("Не удалось сохранить результаты распознавания")
 	}
 	return nil
+}
+
+// PaymentQRImage returns only the unaltered code of a confirmed, selected PDF.
+// Partial or full recorded payment hides the original full-amount code.
+func (s *Service) PaymentQRImage(id int64) (string, error) {
+	if s.repo == nil {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	docs, e := s.repo.Documents(ctx)
+	if e != nil {
+		return "", errors.New("Архив недоступен")
+	}
+	var d domain.Document
+	for _, x := range docs {
+		if x.ID == id {
+			d = x
+			break
+		}
+	}
+	if !d.Active || !d.Confirmed || d.AccountID == nil || d.Amount == nil || *d.Amount <= 0 || d.QR.Status != "found" || len(d.QR.Warnings) > 0 {
+		return "", nil
+	}
+	for _, x := range docs {
+		if x.ID != id && x.Active && x.AccountID != nil && *x.AccountID == *d.AccountID && x.Period == d.Period && !d.Preferred {
+			return "", nil
+		}
+	}
+	cat, e := s.repo.Catalog(ctx)
+	if e != nil {
+		return "", errors.New("Справочник недоступен")
+	}
+	var a domain.Account
+	var code string
+	for _, x := range cat.Accounts {
+		if x.ID == *d.AccountID {
+			a = x
+			break
+		}
+	}
+	for _, x := range cat.Providers {
+		if x.ID == a.ProviderID && x.Active {
+			code = x.Code
+			break
+		}
+	}
+	active := false
+	for _, p := range cat.Properties {
+		if p.ID == a.PropertyID && p.Active {
+			active = true
+			break
+		}
+	}
+	if !a.Active || !active || code == "" {
+		return "", nil
+	}
+	payments, e := s.repo.Payments(ctx)
+	if e != nil {
+		return "", errors.New("История недоступна")
+	}
+	for _, p := range payments {
+		if p.AccountID == a.ID && p.Period == d.Period && p.VoidedAt == "" {
+			return "", nil
+		}
+	}
+	var q domain.PaymentQR
+	count := 0
+	for _, x := range d.QR.Codes {
+		if x.Format == "ST00012" {
+			q = x
+			count++
+		}
+	}
+	if count != 1 || q.Raw == "" || len(q.Issues) > 0 || q.Provider != code || q.Account != a.Number || q.Period != d.Period || q.Amount == nil || *q.Amount != *d.Amount || q.Fields["personalacc"] == "" || q.Fields["bic"] == "" || q.Fields["payeeinn"] == "" {
+		return "", nil
+	}
+	result, e := paymentqr.Render(q.Raw)
+	if e != nil {
+		return "", errors.New("Не удалось восстановить исходный QR")
+	}
+	return result, nil
 }

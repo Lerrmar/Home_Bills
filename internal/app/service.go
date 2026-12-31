@@ -23,6 +23,8 @@ type repository interface {
 	SetDocumentActive(context.Context, int64, bool) error
 	SaveRecognition(context.Context, int64, domain.Recognition) error
 	SaveRecognitionQR(context.Context, int64, domain.Recognition, domain.QRAnalysis) error
+	RecognizeAndRoute(context.Context, int64, domain.Recognition, domain.QRAnalysis, string) error
+	MergeProperties(context.Context, int64, int64) error
 	Payments(context.Context) ([]domain.Payment, error)
 	AddPayment(context.Context, domain.PaymentInput) (int64, error)
 	VoidPayment(context.Context, int64, string) error

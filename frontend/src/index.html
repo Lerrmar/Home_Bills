@@ -17,7 +17,7 @@
         <button class="nav" data-page="catalog">Объекты и счета</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.6</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.7</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Без подключения к поставщикам</div></header>
@@ -31,11 +31,11 @@
           <article class="metric"><span>Нет квитанции</span><strong id="overview-missing">—</strong><small>Действующие лицевые счета</small></article>
           <article class="metric"><span>Квитанции за месяц</span><strong id="document-total">0</strong><small id="overview-pending">Требуют проверки: —</small></article>
         </div>
-        <section class="panel receipts"><div class="panel-head"><h2>Сводка по лицевым счетам</h2><button class="secondary" id="overview-import">Открыть архив</button></div>
+        <section class="panel receipts"><div class="panel-head"><h2>К оплате по поставщикам</h2><button class="secondary" id="overview-import">Добавить квитанции</button></div>
           <div class="document-filters"><label>Объект<select id="overview-property"></select></label><label>Поставщик<select id="overview-provider"></select></label></div>
           <p id="overview-warning" class="summary-warning muted"></p><div id="overview-rows" class="catalog-list"></div>
         </section>
-        <section class="panel providers"><div class="panel-head"><h2>Поставщики</h2><span id="overview-account-count" hidden></span><span id="provider-count" class="muted">—</span></div><ul id="overview-providers"></ul></section>
+        <section class="panel providers" hidden><div class="panel-head"><h2>Поставщики</h2><span id="overview-account-count" hidden></span><span id="provider-count" class="muted">—</span></div><ul id="overview-providers"></ul></section>
       </section>
       <section id="documents" class="page" hidden aria-labelledby="page-title">
         <section class="panel import-panel">
@@ -52,13 +52,14 @@
             <label>Объект<select id="document-filter"><option value="">Все объекты</option></select></label>
             <label>Поставщик<select id="document-provider"></select></label>
             <label>Месяц<input type="month" id="document-period"></label>
-            <button type="button" class="secondary" id="recognize-all">Распознать новые</button>
+            <button type="button" class="secondary" id="recognize-all">Распознать новые / QR</button>
             <label><input id="unlinked-only" type="checkbox"> Без привязки к ЛС</label>
             <label><input id="hidden-docs" type="checkbox"> Показать архивные</label>
           </div>
           <div id="document-list" class="catalog-list"></div>
         </section>
       </section>
+      <dialog id="qr-dialog" aria-labelledby="qr-title"><h2 id="qr-title">QR из квитанции</h2><p id="large-qr-details"></p><img id="large-qr" alt="Исходный платёжный QR"><p class="muted">Перед оплатой сверьте реквизиты и сумму в банковском приложении.</p><div class="dialog-actions"><button class="secondary" id="large-qr-close">Закрыть</button></div></dialog>
       <dialog id="pdf-dialog" aria-labelledby="pdf-title">
         <div class="pdf-header"><div><h2 id="pdf-title">Просмотр PDF</h2><p id="pdf-name" class="muted"></p></div><button class="secondary" id="pdf-close">Закрыть</button></div>
         <div class="pdf-controls"><button class="secondary" id="pdf-prev" disabled>←</button><span id="pdf-page">—</span><button class="secondary" id="pdf-next" disabled>→</button><button class="secondary" id="pdf-zoom" disabled>Увеличить</button><button class="secondary" id="pdf-review">Проверить поля</button><button class="secondary" id="pdf-export" disabled>Сохранить PDF</button></div>

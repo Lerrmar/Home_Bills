@@ -1,5 +1,5 @@
 import {initDocuments,refreshDocuments,refreshOverview,importDropped,type DocumentService,type DesktopService} from "./documents.js";
-import {initCatalog, type CatalogService} from "./catalog.js";
+import {initCatalog, refreshCatalog, type CatalogService} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
@@ -28,6 +28,7 @@ const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
  if (!['overview','settings','catalog','documents','payments'].includes(page)) return;
  for (const id of ['overview','settings','catalog','documents','payments']) el(id).hidden = id !== page;
+ if(page==='catalog')void refreshCatalog().catch(()=>report('Не удалось обновить справочник','error'));
  if(page==='documents'||page==='overview'||page==='payments')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
  el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {

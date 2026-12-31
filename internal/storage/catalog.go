@@ -18,12 +18,28 @@ func (s *Store) Catalog(ctx context.Context) (domain.Catalog, error) {
 		return c, err
 	}
 	defer tx.Rollback()
-	if err = readRows(ctx, tx, "SELECT id,name,address,area,active FROM properties ORDER BY name,id", func(r *sql.Rows) error {
+	if err = readRows(ctx, tx, "SELECT id,name,address,area,active,merged_into FROM properties ORDER BY name,id", func(r *sql.Rows) error {
 		var p domain.Property
-		if e := r.Scan(&p.ID, &p.Name, &p.Address, &p.Area, &p.Active); e != nil {
+		if e := r.Scan(&p.ID, &p.Name, &p.Address, &p.Area, &p.Active, &p.MergedInto); e != nil {
 			return e
 		}
+		p.Aliases = []string{}
 		c.Properties = append(c.Properties, p)
+		return nil
+	}); err != nil {
+		return c, err
+	}
+	if err = readRows(ctx, tx, "SELECT property_id,address FROM property_aliases ORDER BY address", func(r *sql.Rows) error {
+		var id int64
+		var address string
+		if e := r.Scan(&id, &address); e != nil {
+			return e
+		}
+		for i := range c.Properties {
+			if c.Properties[i].ID == id {
+				c.Properties[i].Aliases = append(c.Properties[i].Aliases, address)
+			}
+		}
 		return nil
 	}); err != nil {
 		return c, err
@@ -94,7 +110,7 @@ func (s *Store) SaveProperty(ctx context.Context, p domain.Property) (int64, err
 		res, err := s.db.ExecContext(ctx, "INSERT INTO properties(name,address,area,active) VALUES(?,?,?,?)", p.Name, p.Address, p.Area, p.Active)
 		return resultID(res, err, 0)
 	}
-	res, err := s.db.ExecContext(ctx, "UPDATE properties SET name=?,address=?,area=?,active=? WHERE id=?", p.Name, p.Address, p.Area, p.Active, p.ID)
+	res, err := s.db.ExecContext(ctx, "UPDATE properties SET name=?,address=?,area=?,active=? WHERE id=? AND merged_into IS NULL", p.Name, p.Address, p.Area, p.Active, p.ID)
 	return resultID(res, err, p.ID)
 }
 

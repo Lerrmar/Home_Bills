@@ -52,7 +52,7 @@ func (s *Store) ImportDocument(ctx context.Context, name string, data []byte) (i
 }
 func (s *Store) Documents(ctx context.Context) ([]domain.Document, error) {
 	out := []domain.Document{}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.id,d.sha256,d.original_name,d.size,d.imported_at,d.source,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.active,d.recognition_status,d.detected_provider,d.detected_account,d.detected_period,d.detected_amount,d.detected_accrued,d.amount,d.accrued,d.confirmed,d.preferred,d.qr_json FROM documents d LEFT JOIN accounts a ON a.id=d.account_id ORDER BY d.id DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT d.id,d.sha256,d.original_name,d.size,d.imported_at,d.source,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.active,d.recognition_status,d.detected_provider,d.detected_account,d.detected_period,d.detected_amount,d.detected_accrued,d.amount,d.accrued,d.confirmed,d.preferred,d.qr_json,d.confirmation_source,d.auto_status,d.detected_address FROM documents d LEFT JOIN accounts a ON a.id=d.account_id ORDER BY d.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (s *Store) Documents(ctx context.Context) ([]domain.Document, error) {
 	for rows.Next() {
 		var d domain.Document
 		var qrJSON string
-		if err = rows.Scan(&d.ID, &d.SHA256, &d.OriginalName, &d.Size, &d.ImportedAt, &d.Source, &d.PropertyID, &d.AccountID, &d.Period, &d.Active, &d.Recognition.Status, &d.Recognition.Provider, &d.Recognition.Account, &d.Recognition.Period, &d.Recognition.Amount, &d.Recognition.Accrued, &d.Amount, &d.Accrued, &d.Confirmed, &d.Preferred, &qrJSON); err != nil {
+		if err = rows.Scan(&d.ID, &d.SHA256, &d.OriginalName, &d.Size, &d.ImportedAt, &d.Source, &d.PropertyID, &d.AccountID, &d.Period, &d.Active, &d.Recognition.Status, &d.Recognition.Provider, &d.Recognition.Account, &d.Recognition.Period, &d.Recognition.Amount, &d.Recognition.Accrued, &d.Amount, &d.Accrued, &d.Confirmed, &d.Preferred, &qrJSON, &d.ConfirmationSource, &d.AutoStatus, &d.DetectedAddress); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(qrJSON), &d.QR); err != nil {
@@ -158,7 +158,7 @@ func (s *Store) LinkDocument(ctx context.Context, l domain.DocumentLink) error {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE documents SET property_id=?,account_id=?,period=?,amount=?,accrued=?,confirmed=?,preferred=? WHERE id=?", property, l.AccountID, l.Period, l.Amount, l.Accrued, l.Confirmed, l.Preferred, l.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE documents SET property_id=?,account_id=?,period=?,amount=?,accrued=?,confirmed=?,preferred=?,confirmation_source=CASE WHEN ? THEN 'manual' ELSE '' END,manual_link=1,auto_status='' WHERE id=?", property, l.AccountID, l.Period, l.Amount, l.Accrued, l.Confirmed, l.Preferred, l.Confirmed, l.ID); err != nil {
 		return err
 	}
 	return tx.Commit()

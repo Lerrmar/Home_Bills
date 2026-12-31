@@ -136,3 +136,20 @@ func Parse(text string) domain.Recognition {
 	}
 	return r
 }
+
+// PremisesAddress uses only a provider's explicitly identified recipient line.
+// Never treat the supplier's legal or mailing address as the property.
+func PremisesAddress(text, provider string) string {
+	if provider != "rks" || len(text) > 2000000 {
+		return ""
+	}
+	for _, line := range strings.Split(text, "\n")[:min(5, len(strings.Split(text, "\n")))] {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "куда:") {
+			continue
+		}
+		a := strings.TrimSpace(strings.SplitN(line, ":", 2)[1])
+		a = regexp.MustCompile(`,\s*[А-Яа-яЁё]+\s+[0-9]{4}\s*г\.?\s*$`).ReplaceAllString(a, "")
+		return domain.CleanAddress(a)
+	}
+	return ""
+}

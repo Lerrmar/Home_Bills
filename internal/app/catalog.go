@@ -75,3 +75,15 @@ func (s *Service) SaveAccount(a domain.Account) (int64, error) {
 	}
 	return id, nil
 }
+
+func (s *Service) MergeProperties(source, target int64) error {
+	if s.repo == nil {
+		return errors.New("Локальная база недоступна")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.repo.MergeProperties(ctx, source, target); err != nil {
+		return errors.New("Не удалось объединить объекты: проверьте их состояние и отсутствие третьего совпадающего адреса")
+	}
+	return nil
+}
