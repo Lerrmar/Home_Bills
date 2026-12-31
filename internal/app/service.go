@@ -10,6 +10,9 @@ import (
 )
 
 type repository interface {
+	Reset(context.Context) error
+	DeleteArchived(context.Context, string, int64) error
+	RetryDraftRouting(context.Context, int64, domain.Recognition, domain.QRAnalysis, string) error
 	Preferences(context.Context) (domain.Preferences, error)
 	SavePreferences(context.Context, domain.Preferences) error
 	Catalog(context.Context) (domain.Catalog, error)

@@ -1,9 +1,9 @@
-import {initDocuments,refreshDocuments,refreshOverview,importDropped,type DocumentService,type DesktopService} from "./documents.js";
-import {initCatalog, refreshCatalog, type CatalogService} from "./catalog.js";
+import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,type DocumentService,type DesktopService} from "./documents.js";
+import {initCatalog, refreshCatalog, catalogBusy, type CatalogService} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
-type Service = CatalogService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences> };
+type Service = CatalogService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void> };
 declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const period = el<HTMLInputElement>('period');
@@ -13,7 +13,7 @@ const status = el<HTMLDivElement>('status');
 let state: AppState | undefined;
 let busy = false;
 function report(message: string, type = '') { status.textContent = message; status.className = ['status',type].filter(Boolean).join(' '); }
-function setControls() { const disabled = busy || !state; period.disabled = disabled; themeGroup.disabled = disabled; reset.disabled = disabled; }
+function setControls() { const disabled = busy || !state; period.disabled = disabled; themeGroup.disabled = disabled; reset.disabled = disabled; el<HTMLButtonElement>("reset-database").disabled=disabled; }
 function render() {
  if (!state) return;
  const p = state.preferences;
@@ -49,8 +49,29 @@ for (const input of document.querySelectorAll<HTMLInputElement>('input[name=them
 reset.addEventListener('click',()=> { if (state) void save({...state.preferences,period:''}); });
 for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) button.addEventListener('click',()=>switchPage(button.dataset.page ?? ''));
 el('overview-import').addEventListener('click',()=>switchPage('documents'));
+const resetDialog=el<HTMLDialogElement>('reset-dialog'), resetInput=el<HTMLInputElement>('reset-confirm-text'), resetSubmit=el<HTMLButtonElement>('reset-submit');
+let resetting=false;
+const workActive=()=>busy||documentsBusy()||catalogBusy();
+el('reset-database').addEventListener('click',()=>{
+ if(workActive()){report('Дождитесь завершения текущей операции.','error');return;}
+ resetInput.value='';resetSubmit.disabled=true;resetDialog.showModal();
+});
+resetInput.addEventListener('input',()=>{resetSubmit.disabled=resetInput.value!=='УДАЛИТЬ'||resetting;});
+el('reset-cancel').addEventListener('click',()=>{if(!resetting)resetDialog.close();});
+resetDialog.addEventListener('cancel',e=>{if(resetting)e.preventDefault();});
+el('reset-form').addEventListener('submit',async e=>{
+ e.preventDefault();if(workActive()||resetInput.value!=='УДАЛИТЬ')return;
+ const svc=bridge();if(!svc)return;
+ busy=true;resetting=true;setControls();resetSubmit.disabled=true;resetInput.disabled=true;el<HTMLButtonElement>('reset-cancel').disabled=true;
+ let deleted=false;
+ try{
+  await svc.ResetDatabase(resetInput.value);deleted=true;clearImportReport();
+  state=await svc.Bootstrap();await refreshCatalog();await refreshDocuments();render();resetDialog.close();report('База очищена. Можно импортировать квитанции заново.','success');
+ }catch(err){report(deleted?'База очищена. Перезапустите приложение, чтобы обновить интерфейс.':typeof err==='string'?err:err instanceof Error?err.message:'Не удалось сбросить базу.','error');resetDialog.close();}
+ finally{busy=false;resetting=false;resetInput.disabled=false;el<HTMLButtonElement>('reset-cancel').disabled=false;setControls();}
+});
 async function start() {
- try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>importDropped(paths),true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
 void start();

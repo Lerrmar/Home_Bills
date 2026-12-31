@@ -21,6 +21,7 @@ export type DocumentService={
  LinkDocument(link:{id:number;propertyId:number|null;accountId:number|null;period:string;amount:number|null;accrued:number|null;confirmed:boolean;preferred:boolean}):Promise<void>;
  DecodeQRImage(png:string):Promise<string[]>;
  RecognizeDocumentQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
+ RetryDraftQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
  SetDocumentActive(id:number,active:boolean):Promise<void>;
 };
 export type DesktopService={ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
@@ -164,6 +165,7 @@ function render(){
  options('overview-provider',catalog.providers,'Все поставщики');
  options('document-provider',catalog.providers,'Все поставщики');
  el<HTMLButtonElement>('recognize-all').disabled=!ready||busy||!active.some(needsScan);
+ el<HTMLButtonElement>('retry-drafts').disabled=!ready||busy||!active.some(d=>!d.confirmed);
  renderOverview();renderPayments();
  const rows=documents.filter(d=>(d.active||el<HTMLInputElement>('hidden-docs').checked)&&(!sel.value||String(d.propertyId)===sel.value)&&(!el<HTMLInputElement>('unlinked-only').checked||d.accountId===null)&&(!el<HTMLInputElement>('document-period').value||(d.period||draft(d).period)===el<HTMLInputElement>('document-period').value)&&(!el<HTMLSelectElement>('document-provider').value||String(effectiveProvider(d))===el<HTMLSelectElement>('document-provider').value));
  el('archive-count').textContent='Документов: '+active.length+' · Без ЛС: '+active.filter(d=>d.accountId===null).length;
@@ -176,7 +178,7 @@ function render(){
   const a=account(d.accountId),p=prop(d.propertyId),v=provider(a?.providerId??null);
   info.append(node('div',[p?.name??'Объект не выбран',a?((v?.name??'')+' · ЛС '+a.number):'ЛС не выбран',d.period||'Период не указан'].join(' · '),'muted row-detail'));
   info.append(node('div',d.confirmed?(d.confirmationSource==='automatic'?'Автосверено · ':'Подтверждено · ')+fmt(d.amount):(d.recognition.status==='pending'||d.qr?.status==='pending')?'Ожидает распознавания':draft(d).status==='manual'?'Ручной ввод':('Черновик · '+fmt(draft(d).amount)), 'row-detail'));
-  if(d.autoStatus)info.append(node('small',d.autoStatus,'muted'));
+  if(d.autoStatus)info.append(node('div',d.autoStatus,'muted row-detail'));
   info.append(node('small',qrStatus(d),'muted'));
   if(qrWarnings(d).length)info.append(node('div','⚠ QR: требуется проверка','qr-warning'));
   if(chosenDocument(d)){const st=statusFor(d);info.append(node('div',st.text+' · осталось '+fmt(st.remaining),'payment-state '+st.cls));buttons.append(action('Записать платёж',()=>openPayment(d)));}
@@ -187,6 +189,7 @@ function render(){
   if(d.accountId!==null&&d.period&&(groups.get(d.accountId+':'+d.period)??0)>1)buttons.append(node('span','Несколько PDF за период','archive-badge'));
   if(d.accountId!==null&&(!a?.active||!p?.active||!v?.active))buttons.append(node('span','ЛС в архиве','archive-badge'));
   buttons.append(action('Просмотр',()=>void openPreview(d),true),action('Проверить',()=>openLink(d)),action('Распознать',()=>void recognizeBatch([d.id])),action(d.active?'Скрыть':'Вернуть',()=>void toggle(d)));
+  if(!d.active){const del=action('Удалить навсегда',()=>void deleteDocument(d));del.className='danger-button';buttons.append(del);}
   r.append(info,buttons);list.append(r);
  }
 }
@@ -213,13 +216,13 @@ async function runImport(fn:()=>Promise<Report>){
  catch(err){reportStatus(message(err),'error');}
  finally{busy=false;render();}
 }
-async function recognizeIDs(ids:number[]){
+async function recognizeIDs(ids:number[],retry=false){
  let failed=0;
  for(let i=0;i<ids.length;i++){
   reportStatus('Распознаём PDF '+(i+1)+' / '+ids.length+'…');
   let result:{text:string;status:string;codes:QRInput[]}={text:'',status:'error',codes:[]};
   try{result=await extractPDF(await getService()!.PreviewDocument(ids[i]),png=>getService()!.DecodeQRImage(png));}catch{/* manual fallback */}
-  try{await getService()!.RecognizeDocumentQR(ids[i],result.text,result.status,result.codes);}catch{failed++;}
+  try{const svc=getService()!;if(retry)await svc.RetryDraftQR(ids[i],result.text,result.status,result.codes);else await svc.RecognizeDocumentQR(ids[i],result.text,result.status,result.codes);}catch{failed++;}
  }
  await refreshDocuments();await refreshCatalog();
  const months=[...new Set(documents.filter(d=>ids.includes(d.id)&&d.period).map(d=>d.period))];
@@ -227,13 +230,31 @@ async function recognizeIDs(ids:number[]){
  const routed=documents.filter(d=>ids.includes(d.id)&&d.accountId!==null).length;
  reportStatus(failed?'Не удалось сохранить часть результатов.':'Распознано: '+ids.length+' · привязано: '+routed+' · проверьте оставшиеся черновики.',failed?'error':'success');
 }
-async function recognizeBatch(ids:number[]){
+async function recognizeBatch(ids:number[],retry=false){
  if(busy||!ready||!ids.length)return;busy=true;render();
- try{await recognizeIDs(ids);}catch(err){reportStatus(message(err),'error');}finally{busy=false;render();}
+ try{await recognizeIDs(ids,retry);}catch(err){reportStatus(message(err),'error');}finally{busy=false;render();}
 }
-function confirmHide():Promise<boolean>{
+export const documentsBusy=()=>busy;
+export function clearImportReport(){const p=el('import-report');p.replaceChildren();p.hidden=true;for(const id of ['document-period','payment-period-filter'])el<HTMLInputElement>(id).value='';for(const id of ['hidden-docs','unlinked-only','payment-show-void','show-archived'])el<HTMLInputElement>(id).checked=false;for(const id of ['document-filter','document-provider','overview-property','overview-provider','payment-property','payment-provider','account-filter'])el<HTMLSelectElement>(id).value='';current=undefined;paymentTarget=undefined;voidTarget=undefined;}
+function confirmDocAction(title:string,description:string,button:string):Promise<boolean>{
+ el('doc-archive-title').textContent=title;el('doc-archive-message').textContent=description;el('doc-archive-confirm').textContent=button;
  const d=el<HTMLDialogElement>('doc-archive-dialog');d.returnValue='cancel';
  return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});d.showModal();});
+}
+async function retryDrafts(){
+ if(busy||!ready)return;
+ const ids=documents.filter(d=>d.active&&!d.confirmed).map(d=>d.id);if(!ids.length)return;
+ if(!await confirmDocAction('Распределить черновики заново?','Программа повторно распознает все неподтверждённые PDF, дополнит недостающие связи и запомнит адрес ранее выбранного объекта. При расхождениях оставит документ на проверку. Подтверждённые документы и платежи не изменятся.','Распределить'))return;
+ await recognizeBatch(ids,true);
+}
+async function deleteDocument(d:DocumentRow){
+ if(busy||!ready||d.active)return;
+ if(!await confirmDocAction('Удалить PDF навсегда?','PDF, его распознавание и привязка исчезнут из локальной базы. Исходный файл на диске не изменится. При наличии платежной истории удаление будет заблокировано.','Удалить навсегда'))return;
+ busy=true;render();
+ try{await getService()!.DeleteArchived('document',d.id);await refreshDocuments();reportStatus('Архивная квитанция удалена.','success');}catch(err){reportStatus(message(err),'error');}finally{busy=false;render();}
+}
+function confirmHide():Promise<boolean>{
+ return confirmDocAction('Скрыть квитанцию?','Квитанция и исходный PDF останутся в архиве. Её можно восстановить.','Скрыть');
 }
 async function toggle(d:DocumentRow){
  if(busy||!ready)return;
@@ -435,6 +456,7 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
  for(const id of ['document-filter','document-provider','document-period','overview-property','overview-provider','unlinked-only','hidden-docs'])el(id).addEventListener('change',render);
  el('doc-archive-cancel').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('cancel'));
  el('doc-archive-confirm').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('ok'));
+ el('retry-drafts').addEventListener('click',()=>void retryDrafts());
  el('recognize-all').addEventListener('click',()=>void recognizeBatch(documents.filter(d=>d.active&&needsScan(d)).map(d=>d.id)));
  el('period').addEventListener('change',()=>renderOverview());
  for(const id of ['link-property','link-account','link-period','review-amount','review-accrued'])el(id).addEventListener('input',()=>{el<HTMLInputElement>('review-confirm').checked=false;el<HTMLInputElement>('review-preferred').checked=false;});

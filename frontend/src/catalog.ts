@@ -4,6 +4,7 @@ export type Account = {id:number; propertyId:number; providerId:number; number:s
 export type Catalog = {properties:Property[]; providers:Provider[]; accounts:Account[]};
 export type CatalogService = {
  GetCatalog():Promise<Catalog>;
+ DeleteArchived(kind:Kind|'document',id:number):Promise<void>;
  SaveProperty(p:Property):Promise<number>;
  MergeProperties(source:number,target:number):Promise<void>;
  SaveProvider(p:Provider):Promise<number>;
@@ -62,7 +63,13 @@ function row(title:string, details:string[], active:boolean, kind:Kind, item:Ent
     select.disabled=saving;select.addEventListener('change',()=>{const id=Number(select.value);select.value='';if(id)void merge(p.id,id);});actions.append(select);
    }
   }else actions.append(edit,archive);
- }else actions.append(edit,archive);r.append(info,actions);return r;
+ }else actions.append(edit,archive);
+ if(!item.active){
+  const del=button('Удалить навсегда',()=>void removeArchived(kind,item),'danger-button');
+  if(kind==='provider'&&(item as Provider).code){del.disabled=true;del.title='Встроенный поставщик нужен для распознавания';}
+  actions.append(del);
+ }
+ r.append(info,actions);return r;
 }
 function empty(target:HTMLElement,message:string){target.append(node('p',message,'list-empty'));}
 function count(id:string, active:number,total:number){el(id).textContent=active+' действующих'+(total>active?' · '+(total-active)+' в архиве':'');}
@@ -169,6 +176,14 @@ async function merge(source:number,target:number){
  try{await bridge()!.MergeProperties(source,target);await refreshCatalog();report('Объекты объединены. ЛС, документы и платежи сохранены.','success');}
  catch(err){report(errorText(err),'error');}finally{saving=false;render();}
 }
+async function removeArchived(kind:Kind,entry:Entry){
+ if(saving||entry.active)return;
+ if(!await confirmArchive('Удалить архивную запись навсегда? Если есть связанные документы, счета или платежи, удаление будет заблокировано.'))return;
+ saving=true;render();
+ try{await bridge()!.DeleteArchived(kind,entry.id);await refreshCatalog();report('Архивная запись удалена.','success');}
+ catch(err){report(errorText(err),'error');}finally{saving=false;render();}
+}
+export const catalogBusy=()=>saving;
 async function toggle(kind:Kind,entry:Entry){
  if(saving||!data)return;
  const childWarning=kind!=='account'&&entry.active?' Связанные счета будут скрыты, но не удалены.':'';

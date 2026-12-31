@@ -42,6 +42,12 @@ func matchingProperties(ctx context.Context, tx *sql.Tx, key string) ([]property
 // RecognizeAndRoute persists recognition and routing in one transaction. Explicit
 // user decisions, even an intentional unlink, are never overwritten.
 func (s *Store) RecognizeAndRoute(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string) error {
+	return s.recognizeAndRoute(ctx, id, r, q, address, false)
+}
+func (s *Store) RetryDraftRouting(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string) error {
+	return s.recognizeAndRoute(ctx, id, r, q, address, true)
+}
+func (s *Store) recognizeAndRoute(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string, retry bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -52,10 +58,10 @@ func (s *Store) RecognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 		return e
 	}
 	var active, manual, confirmed bool
-	var oldAccount *int64
+	var oldAccount, oldProperty, oldAmount, oldAccrued *int64
 	var oldPeriod string
 	var oldSource string
-	if e = tx.QueryRowContext(ctx, "SELECT active,manual_link,confirmed,account_id,period,confirmation_source FROM documents WHERE id=?", id).Scan(&active, &manual, &confirmed, &oldAccount, &oldPeriod, &oldSource); e != nil {
+	if e = tx.QueryRowContext(ctx, "SELECT active,manual_link,confirmed,account_id,period,confirmation_source,property_id,amount,accrued FROM documents WHERE id=?", id).Scan(&active, &manual, &confirmed, &oldAccount, &oldPeriod, &oldSource, &oldProperty, &oldAmount, &oldAccrued); e != nil {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, "UPDATE documents SET recognition_status=?,detected_provider=?,detected_account=?,detected_period=?,detected_amount=?,detected_accrued=?,qr_json=?,detected_address=? WHERE id=?", r.Status, r.Provider, r.Account, r.Period, r.Amount, r.Accrued, string(raw), address, id); e != nil {
@@ -67,11 +73,23 @@ func (s *Store) RecognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 		}
 		return tx.Commit()
 	}
-	if !active || manual {
+	if !active || (manual && !retry) {
 		return tx.Commit()
 	}
+	if retry {
+		if confirmed {
+			return tx.Commit()
+		}
+		var history int
+		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM payments WHERE document_id=?", id).Scan(&history); e != nil {
+			return e
+		}
+		if history > 0 {
+			return finish("Есть история платежей — привязка сохранена")
+		}
+	}
 	// Previously bound/confirmed automatic invoices are not silently moved or changed.
-	if oldAccount != nil {
+	if oldAccount != nil && (!retry || confirmed) {
 		if oldSource == "automatic" {
 			return finish("Автоматически сопоставлено; повторная сверка не меняет сохранённые поля")
 		}
@@ -83,6 +101,9 @@ func (s *Store) RecognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 	d := q.Suggestion
 	if d.Provider == "" || d.Account == "" || len(q.Warnings) > 0 || q.Status == "partial" || q.Status == "error" {
 		return finish("Требуется проверка поставщика, ЛС или QR")
+	}
+	if retry && ((oldPeriod != "" && oldPeriod != d.Period) || (oldAmount != nil && (d.Amount == nil || *oldAmount != *d.Amount)) || (oldAccrued != nil && (d.Accrued == nil || *oldAccrued != *d.Accrued))) {
+		return finish("Распознанные поля отличаются от ранее введённых — проверьте вручную")
 	}
 	var providerID int64
 	var providerActive bool
@@ -132,6 +153,45 @@ func (s *Store) RecognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 	}
 	if len(accounts) > 1 {
 		return finish("Несколько ЛС одного поставщика — выберите вручную")
+	}
+	// Explicit retry uses the previously selected property/account as a constraint.
+	if retry && oldAccount != nil {
+		if len(accounts) != 1 || accounts[0].id != *oldAccount {
+			return finish("Ранее выбранный ЛС отличается от распознанного — проверьте вручную")
+		}
+		pid := accounts[0].property
+		oldProperty = &pid
+	}
+	if retry && oldProperty != nil {
+		var p propertyMatch
+		if e = tx.QueryRowContext(ctx, "SELECT id,address,active FROM properties WHERE id=? AND merged_into IS NULL", *oldProperty).Scan(&p.id, &p.address, &p.active); e != nil {
+			return e
+		}
+		if !p.active {
+			return finish("Ранее выбранный объект в архиве")
+		}
+		if len(matches) == 1 && matches[0].id != p.id {
+			return finish("Адрес относится к другому объекту — объедините объекты или проверьте привязку")
+		}
+		if key != "" {
+			if k := domain.AddressKey(p.address); k != "" && k != key && len(matches) == 0 {
+				return finish("Адрес отличается от ранее выбранного объекта")
+			}
+			if len(matches) == 0 {
+				var knownAliases int
+				if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM property_aliases WHERE property_id=? AND address_key NOT LIKE 'raw:%'", p.id).Scan(&knownAliases); e != nil {
+					return e
+				}
+				if knownAliases > 0 {
+					return finish("Адрес отличается от уже запомненного адреса — проверьте объект")
+				}
+				// The user's explicit previous property and retry authorize a complete alias,
+				// but only when no other property matches. Save it after account validation.
+				matches = []propertyMatch{p}
+			}
+		} else if len(matches) == 0 {
+			matches = []propertyMatch{p}
+		}
 	}
 	var aid, pid int64
 	if len(accounts) == 1 {
@@ -203,6 +263,11 @@ func (s *Store) RecognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 	status, source := "ЛС сопоставлен; проверьте сумму и период", ""
 	if auto {
 		status, source = "Автоматически сопоставлено и сверено по тексту и QR", "automatic"
+	}
+	if retry && oldProperty != nil && pid == *oldProperty && key != "" {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO property_aliases(address_key,address,property_id) VALUES(?,?,?) ON CONFLICT(address_key) DO NOTHING", key, address, pid); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.ExecContext(ctx, "UPDATE documents SET account_id=?,property_id=NULL,period=?,amount=?,accrued=?,confirmed=?,confirmation_source=? WHERE id=?", aid, d.Period, d.Amount, d.Accrued, auto, source, id); e != nil {
 		return e

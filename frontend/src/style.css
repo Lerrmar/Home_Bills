@@ -66,3 +66,7 @@ select,dialog input{font:inherit;color:var(--text);background:var(--card);border
 .merge-source select{max-width:180px;}
 @media(max-width:850px){.payment-card .row-actions{flex-basis:100%;justify-content:flex-end;}.payment-qr{width:145px;flex-basis:145px;}}
 @media(max-width:850px){.payment-card .row-info{flex:1 1 175px;}.payment-card .row-actions{flex-basis:100%;}}
+.danger-button{border:1px solid var(--danger);background:var(--danger-bg);color:var(--danger);border-radius:8px;padding:8px 12px;font-weight:600;}
+.danger-button:hover:not(:disabled){filter:brightness(.94);}
+.reset-panel .danger-button{margin-top:14px;}
+.reset-field{margin:16px 0;}

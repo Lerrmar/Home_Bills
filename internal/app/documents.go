@@ -139,6 +139,12 @@ func (s *Service) DecodeQRImage(encoded string) ([]string, error) {
 	return r, nil
 }
 func (s *Service) RecognizeDocumentQR(id int64, text, status string, codes []domain.QRInput) error {
+	return s.recognizeQR(id, text, status, codes, false)
+}
+func (s *Service) RetryDraftQR(id int64, text, status string, codes []domain.QRInput) error {
+	return s.recognizeQR(id, text, status, codes, true)
+}
+func (s *Service) recognizeQR(id int64, text, status string, codes []domain.QRInput, retry bool) error {
 	if s.repo == nil {
 		return errors.New("Локальная база недоступна")
 	}
@@ -158,7 +164,11 @@ func (s *Service) RecognizeDocumentQR(id int64, text, status string, codes []dom
 			address = domain.CleanAddress(c.Fields["payeraddress"])
 		}
 	}
-	if err := s.repo.RecognizeAndRoute(ctx, id, r, q, address); err != nil {
+	route := s.repo.RecognizeAndRoute
+	if retry {
+		route = s.repo.RetryDraftRouting
+	}
+	if err := route(ctx, id, r, q, address); err != nil {
 		return errors.New("Не удалось сохранить результаты распознавания")
 	}
 	return nil

@@ -17,7 +17,7 @@
         <button class="nav" data-page="catalog">Объекты и счета</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.7</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.7.1</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Без подключения к поставщикам</div></header>
@@ -53,6 +53,7 @@
             <label>Поставщик<select id="document-provider"></select></label>
             <label>Месяц<input type="month" id="document-period"></label>
             <button type="button" class="secondary" id="recognize-all">Распознать новые / QR</button>
+            <button type="button" class="secondary" id="retry-drafts">Распределить черновики заново</button>
             <label><input id="unlinked-only" type="checkbox"> Без привязки к ЛС</label>
             <label><input id="hidden-docs" type="checkbox"> Показать архивные</label>
           </div>
@@ -86,7 +87,7 @@
         </form>
       </dialog>
       <dialog id="doc-archive-dialog" aria-labelledby="doc-archive-title">
-        <h2 id="doc-archive-title">Скрыть квитанцию?</h2><p>Оригинал останется в локальном архиве. Его можно восстановить.</p>
+        <h2 id="doc-archive-title">Скрыть квитанцию?</h2><p id="doc-archive-message">Оригинал останется в локальном архиве. Его можно восстановить.</p>
         <div class="dialog-actions archive-actions"><button class="secondary" id="doc-archive-cancel">Отмена</button><button class="action" id="doc-archive-confirm">Скрыть</button></div>
       </dialog>
       <section id="payments" class="page" hidden aria-labelledby="page-title">
@@ -153,6 +154,8 @@
         <section class="panel settings-panel"><h2>Оформление</h2><p>Выбор сохраняется на этом компьютере.</p><fieldset id="theme-group" disabled><legend>Цветовая тема</legend><div class="themes"><label><input type="radio" name="theme" value="system" checked><span>Системная</span></label><label><input type="radio" name="theme" value="light"><span>Светлая</span></label><label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label></div></fieldset></section>
         <section class="panel settings-panel"><h2>Расчётный период</h2><p>По умолчанию открывается последний выбранный месяц.</p><button id="reset-period" class="secondary" disabled>Использовать текущий месяц</button></section>
         <section class="panel settings-panel"><h2>Хранилище</h2><dl><div><dt>Тип базы</dt><dd>SQLite</dd></div><div><dt>Версия схемы</dt><dd id="schema">—</dd></div><div><dt>Расположение (Windows)</dt><dd>%LOCALAPPDATA%\HomeBills</dd></div><div><dt>Облачная синхронизация</dt><dd>Не используется</dd></div></dl></section>
+        <section class="panel settings-panel reset-panel"><h2>Сброс локальной базы</h2><p>Удаляет все квитанции, объекты, счета, платежи, чеки и настройки Home Bills. После сброса останутся только четыре встроенных поставщика. Исходные PDF вне программы не изменятся.</p><button class="danger-button" id="reset-database" disabled>Удалить всю базу данных</button></section>
+        <dialog id="reset-dialog" aria-labelledby="reset-title"><form id="reset-form"><h2 id="reset-title">Удалить всю базу данных?</h2><p>Действие необратимо. Сделайте резервную копию папки HomeBills, если данные нужны. Для подтверждения введите <strong>УДАЛИТЬ</strong>.</p><label class="field reset-field">Подтверждение<input id="reset-confirm-text" type="text" autocomplete="off" required></label><div class="dialog-actions archive-actions"><button type="button" class="secondary" id="reset-cancel">Отмена</button><button type="submit" class="danger-button" id="reset-submit" disabled>Удалить всё</button></div></form></dialog>
       </section>
     </main>
   </div>

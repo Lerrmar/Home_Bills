@@ -144,3 +144,55 @@ func TestUpgradeV6Automation(t *testing.T) {
 		t.Fatal("migration payments", e)
 	}
 }
+
+func TestRetryOldDraftWithManualProperty(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	p, e := s.SaveProperty(ctx, domain.Property{Name: "Apartment", Address: "Тестовая 42, квартира 105", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	id, _, e := s.ImportDocument(ctx, "old.pdf", demoPDF("old"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p, Period: "2025-01"}); e != nil {
+		t.Fatal(e)
+	}
+	amount := int64(10000)
+	r := domain.Recognition{Status: "recognized", Provider: "residentid", Account: "00001", Period: "2025-01", Amount: &amount}
+	q := paymentqr.Analyze(r, "scanned", []domain.QRInput{{Page: 1, Text: "ST00012|Name=Resident ID|PersAcc=00001|PaymPeriod=012025|Sum=10000|PersonalAcc=00000000000000000000|BIC=000000000|PayeeINN=0000000000"}})
+	address := "г. Примерск, ул. Тестовая, д. 42, кв. 105"
+	if e = s.RecognizeAndRoute(ctx, id, r, q, address); e != nil {
+		t.Fatal(e)
+	}
+	docs, _ := s.Documents(ctx)
+	if docs[0].AccountID != nil {
+		t.Fatal("silent override")
+	}
+	if e = s.RetryDraftRouting(ctx, id, r, q, address); e != nil {
+		t.Fatal(e)
+	}
+	docs, _ = s.Documents(ctx)
+	d := docs[0]
+	if !d.Confirmed || d.AccountID == nil || d.PropertyID == nil || *d.PropertyID != p {
+		t.Fatal("retry not linked")
+	}
+	cat, _ := s.Catalog(ctx)
+	if len(cat.Properties) != 1 || len(cat.Accounts) != 1 || len(cat.Properties[0].Aliases) != 1 {
+		t.Fatal("retry duplicated property")
+	}
+	// Confirmed values stay protected even if explicit retry is invoked.
+	r.Period = "2025-02"
+	if e = s.RetryDraftRouting(ctx, id, r, q, address); e != nil {
+		t.Fatal(e)
+	}
+	docs, _ = s.Documents(ctx)
+	if docs[0].Period != "2025-01" || !docs[0].Confirmed {
+		t.Fatal("confirmed overwritten")
+	}
+}
