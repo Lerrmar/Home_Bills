@@ -27,3 +27,12 @@ select,dialog input{font:inherit;color:var(--text);background:var(--card);border
 #link-dialog .archive-filter { white-space: normal; line-height: 1.4; }
 #link-dialog .archive-filter input[type=checkbox] { flex: 0 0 auto; padding: 0; width: 16px; height: 16px; margin: 1px 0 0; }
 #link-name { overflow-wrap:anywhere; }
+.qr-details{margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:8px;overflow-wrap:anywhere}
+.qr-details summary{cursor:pointer;font-weight:600}
+.qr-details h3{font-size:.92rem;margin:10px 0 4px}
+.qr-details p{margin:6px 0}
+.qr-fields{display:grid;grid-template-columns:minmax(90px,1fr) minmax(0,2fr);gap:4px 8px;font-size:.82rem;margin:8px 0}
+.qr-fields dt{color:var(--muted)}
+.qr-fields dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.qr-warning{color:#d79026;font-weight:600;overflow-wrap:anywhere}
+.qr-raw{overflow-wrap:anywhere;white-space:pre-wrap}

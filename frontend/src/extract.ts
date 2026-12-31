@@ -1,8 +1,11 @@
 import type {PDFDocumentLoadingTask} from 'pdfjs-dist';
 let library:typeof import('pdfjs-dist')|undefined;
-// Read only the first page, where all supported formats carry their summary.
-// No raw text is persisted; the worker and all font assets are local.
-export async function extractPDF(raw:string):Promise<string>{
+export type QRInput={page:number;text:string};
+export type Extraction={text:string;status:'scanned'|'partial'|'error';codes:QRInput[]};
+// The text summary is on page one. Scan up to three pages for all QR codes.
+// Only an in-memory PNG crosses the local Wails bridge; no URLs are followed.
+export async function extractPDF(raw:string,decode:(png:string)=>Promise<string[]>):Promise<Extraction>{
+ const out:Extraction={text:'',status:'error',codes:[]};
  const path='./pdfjs/pdf.min.mjs';
  library??=await import(path) as typeof import('pdfjs-dist');
  library.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location.href).href;
@@ -10,17 +13,50 @@ export async function extractPDF(raw:string):Promise<string>{
  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
  const task:PDFDocumentLoadingTask=library.getDocument({data:bytes,cMapUrl:new URL('./pdfjs/cmaps/',location.href).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location.href).href,isEvalSupported:false,enableXfa:false,stopAtErrors:true,maxImageSize:12000000,canvasMaxAreaInBytes:48000000});
  task.onPassword=()=>void task.destroy().catch(()=>{});
- let timer:number|undefined;
+ let timer:number|undefined,expired=false;
+ const canvas=document.createElement('canvas');
  try{
-  return await Promise.race([ (async()=>{
-   const doc=await task.promise,page=await doc.getPage(1),content=await page.getTextContent();
-   const rows:{y:number;items:{x:number;s:string}[]}[]=[];
-   if(content.items.length>30000)return '';
-   for(const a of content.items){if(!('str' in a)||!a.str.trim())continue;const [,,,,x,y]=a.transform;
-    let r=rows.find(r=>Math.abs(r.y-y)<=2);if(!r){r={y,items:[]};rows.push(r);}
-    r.items.push({x,s:a.str});
+  await Promise.race([(async()=>{
+   const doc=await task.promise;out.status=doc.numPages>3?'partial':'scanned';
+   for(let p=1;p<=Math.min(3,doc.numPages)&&!expired;p++){
+    try{
+     const page=await doc.getPage(p);
+     if(p===1)try{
+      const content=await page.getTextContent(),rows:{y:number;items:{x:number;s:string}[]}[]=[];
+      if(content.items.length<=30000){
+       for(const a of content.items){if(!('str' in a)||!a.str.trim())continue;const [,,,,x,y]=a.transform;
+        let r=rows.find(r=>Math.abs(r.y-y)<=2);if(!r){r={y,items:[]};rows.push(r);}
+        r.items.push({x,s:a.str});
+       }
+       out.text=rows.sort((a,b)=>b.y-a.y).map(r=>r.items.sort((a,b)=>a.x-b.x).map(a=>a.s).join(' ')).join('\n').slice(0,200000);
+      }
+     }catch{/* QR can still be read from a page without text */}
+     if(expired)break;
+     const base=page.getViewport({scale:1});
+     if(!Number.isFinite(base.width)||!Number.isFinite(base.height)||base.width<=0||base.height<=0)throw new Error('page');
+     const scan=async(target:number)=>{
+      const scale=Math.min(target,5500/Math.max(base.width,base.height),Math.sqrt(15000000/(base.width*base.height)));
+      const viewport=page.getViewport({scale});
+      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+      const ctx=canvas.getContext('2d');if(!ctx)throw new Error('canvas');
+      await page.render({canvasContext:ctx,viewport,annotationMode:library!.AnnotationMode.DISABLE,background:'white'}).promise;
+      if(expired)return [];
+      return decode(canvas.toDataURL('image/png').split(',',2)[1]);
+     };
+     const images=await scan(3);
+     // Dense payment codes can disappear at one raster scale. Retry once
+     // at a higher resolution when no payment payload has been recovered.
+     if(!expired&&!images.some(s=>s.startsWith('ST00012|'))) {
+      try{images.push(...await scan(4));}catch{out.status='partial';}
+     }
+     if(expired)break;
+     for(const text of new Set(images)){if(out.codes.length>=32){out.status='partial';break;}out.codes.push({page:p,text});if(out.codes.length>=32)out.status='partial';}
+     page.cleanup();
+    }catch{out.status='partial';}
+    finally{canvas.width=0;canvas.height=0;}
    }
-   return rows.sort((a,b)=>b.y-a.y).map(r=>r.items.sort((a,b)=>a.x-b.x).map(a=>a.s).join(' ')).join('\n').slice(0,200000);
-  })(),new Promise<string>((_,reject)=>{timer=window.setTimeout(()=>reject(new Error('timeout')),20000);})]);
- }finally{if(timer!==undefined)clearTimeout(timer);await task.destroy().catch(()=>{});}
+  })(),new Promise<void>((_,reject)=>{timer=window.setTimeout(()=>{expired=true;reject(new Error('timeout'));},60000);})]);
+ }catch{out.status=out.codes.length||out.text?'partial':'error';}
+ finally{expired=true;if(timer!==undefined)clearTimeout(timer);await task.destroy().catch(()=>{});canvas.width=0;canvas.height=0;}
+ return out;
 }

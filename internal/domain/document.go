@@ -20,6 +20,7 @@ type Document struct {
 	Period       string      `json:"period"`
 	Active       bool        `json:"active"`
 	Recognition  Recognition `json:"recognition"`
+	QR           QRAnalysis  `json:"qr"`
 	Amount       *int64      `json:"amount"`
 	Accrued      *int64      `json:"accrued"`
 	Confirmed    bool        `json:"confirmed"`

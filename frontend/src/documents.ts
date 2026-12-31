@@ -1,15 +1,18 @@
-import {extractPDF} from './extract.js';
+import {extractPDF,type QRInput} from './extract.js';
 import type {Catalog, CatalogService} from './catalog.js';
 import type {PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask} from 'pdfjs-dist';
 type Recognition={status:string;provider:string;account:string;period:string;amount:number|null;accrued:number|null};
-type DocumentRow={id:number;sha256:string;originalName:string;size:number;importedAt:string;source:string;propertyId:number|null;accountId:number|null;period:string;active:boolean;recognition:Recognition;amount:number|null;accrued:number|null;confirmed:boolean;preferred:boolean};
+type PaymentQR={format:string;page:number;fields:Record<string,string>;raw?:string;provider:string;account:string;period:string;amount:number|null;issues:string[]};
+type QRAnalysis={status:string;codes:PaymentQR[];warnings:string[];suggestion:Recognition};
+type DocumentRow={id:number;sha256:string;originalName:string;size:number;importedAt:string;source:string;propertyId:number|null;accountId:number|null;period:string;active:boolean;recognition:Recognition;qr:QRAnalysis;amount:number|null;accrued:number|null;confirmed:boolean;preferred:boolean};
 type Report={items:{name:string;status:string;message:string;documentId:number}[];added:number;duplicates:number;failed:number;truncated:boolean};
 export type DocumentService={
  GetDocuments():Promise<DocumentRow[]>;
  ImportPaths(paths:string[]):Promise<Report>;
  PreviewDocument(id:number):Promise<string>;
  LinkDocument(link:{id:number;propertyId:number|null;accountId:number|null;period:string;amount:number|null;accrued:number|null;confirmed:boolean;preferred:boolean}):Promise<void>;
- RecognizeDocument(id:number,text:string):Promise<void>;
+ DecodeQRImage(png:string):Promise<string[]>;
+ RecognizeDocumentQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
  SetDocumentActive(id:number,active:boolean):Promise<void>;
 };
 export type DesktopService={ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>};
@@ -37,6 +40,18 @@ function action(label:string,fn:()=>void,primary=false){
 const prop=(id:number|null)=>catalog.properties.find(p=>p.id===id);
 const account=(id:number|null)=>catalog.accounts.find(a=>a.id===id);
 const provider=(id:number|null)=>catalog.providers.find(p=>p.id===id);
+const draft=(d:DocumentRow)=>d.qr?.status==='pending'?d.recognition:(d.qr?.suggestion??d.recognition);
+const qrStatus=(d:DocumentRow)=>({pending:'QR ещё не проверен',found:'QR найдено: '+(d.qr?.codes.length??0),not_found:'QR не найден',partial:'QR: неполное сканирование',error:'QR: ошибка сканирования'}[d.qr?.status]??'QR неизвестен');
+function qrWarnings(d:DocumentRow):string[]{
+ const warnings=[...(d.qr?.warnings??[])];if(!d.confirmed)return warnings;
+ const a=account(d.accountId);
+ for(const q of d.qr?.codes??[]){if(q.format!=='ST00012')continue;
+  if((q.account&&a&&q.account!==a.number)||(q.provider&&a&&q.provider!==provider(a.providerId)?.code)||(q.period&&d.period!==q.period)||(q.amount!==null&&d.amount!==q.amount)){
+   warnings.push('QR отличается от подтверждённых полей — проверьте оригинал');break;
+  }
+ }
+ return warnings;
+}
 const fmt=(n:number|null)=>n===null?'—':(n/100).toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
 const moneyInput=(n:number|null)=>n===null?'':(n/100).toFixed(2).replace('.',',');
 function readMoney(id:string):number|null{
@@ -44,7 +59,7 @@ function readMoney(id:string):number|null{
  if(!raw)return null;if(!/^-?\d{1,10}(?:\.\d{1,2})?$/.test(raw))throw new Error('Введите сумму в рублях, не более двух знаков после запятой.');
  const neg=raw.startsWith('-'),[whole,frac='']=raw.replace('-','').split('.');return (neg?-1:1)*(Number(whole)*100+Number(frac.padEnd(2,'0')));
 }
-const effectiveProvider=(d:DocumentRow)=>account(d.accountId)?.providerId??catalog.providers.find(v=>v.code===d.recognition.provider)?.id??null;
+const effectiveProvider=(d:DocumentRow)=>account(d.accountId)?.providerId??catalog.providers.find(v=>v.code===draft(d).provider)?.id??null;
 function options(id:string,items:{id:number;name:string}[],all:string){
  const s=el<HTMLSelectElement>(id),old=s.value;s.replaceChildren(new Option(all,''));for(const x of items)s.add(new Option(x.name,String(x.id)));if([...s.options].some(o=>o.value===old))s.value=old;
 }
@@ -68,6 +83,7 @@ function renderOverview(){
   info.append(node('div',(prop(a.propertyId)?.name??'Объект')+' · '+(provider(a.providerId)?.name??'Поставщик'),'row-title'));
   info.append(node('div','ЛС '+a.number+(a.label?' · '+a.label:''),'muted row-detail'));
   info.append(node('div',!ds.length?'Нет квитанции':valid?'К оплате: '+fmt(chosen!.amount)+(chosen!.accrued!==null?' · Начислено: '+fmt(chosen!.accrued):''):ds.length>1&&!chosen?'Несколько версий — выберите актуальную':'Требуется проверка','row-detail'));
+  if(ds.some(d=>qrWarnings(d).length))info.append(node('div','⚠ Есть расхождения QR','qr-warning'));
   if(ds.length>1)info.append(node('small','Версий: '+ds.length,'muted'));
   for(const d of ds){buttons.append(action(ds.length>1?'PDF №'+d.id:'PDF',()=>void openPreview(d)),action(ds.length>1?'Проверить №'+d.id:'Проверить',()=>openLink(d)));}
   r.append(info,buttons);rows.append(r);
@@ -95,9 +111,9 @@ function render(){
  options('overview-property',catalog.properties,'Все объекты');
  options('overview-provider',catalog.providers,'Все поставщики');
  options('document-provider',catalog.providers,'Все поставщики');
- el<HTMLButtonElement>('recognize-all').disabled=!ready||busy||!active.some(d=>d.recognition.status==='pending');
+ el<HTMLButtonElement>('recognize-all').disabled=!ready||busy||!active.some(d=>(d.recognition.status==='pending'||d.qr?.status==='pending'));
  renderOverview();
- const rows=documents.filter(d=>(d.active||el<HTMLInputElement>('hidden-docs').checked)&&(!sel.value||String(d.propertyId)===sel.value)&&(!el<HTMLInputElement>('unlinked-only').checked||d.accountId===null)&&(!el<HTMLInputElement>('document-period').value||(d.period||d.recognition.period)===el<HTMLInputElement>('document-period').value)&&(!el<HTMLSelectElement>('document-provider').value||String(effectiveProvider(d))===el<HTMLSelectElement>('document-provider').value));
+ const rows=documents.filter(d=>(d.active||el<HTMLInputElement>('hidden-docs').checked)&&(!sel.value||String(d.propertyId)===sel.value)&&(!el<HTMLInputElement>('unlinked-only').checked||d.accountId===null)&&(!el<HTMLInputElement>('document-period').value||(d.period||draft(d).period)===el<HTMLInputElement>('document-period').value)&&(!el<HTMLSelectElement>('document-provider').value||String(effectiveProvider(d))===el<HTMLSelectElement>('document-provider').value));
  el('archive-count').textContent='Документов: '+active.length+' · Без ЛС: '+active.filter(d=>d.accountId===null).length;
  const list=el('document-list');list.replaceChildren();
  if(!ready){list.append(node('p','Архив недоступен.','list-empty'));return;}
@@ -107,7 +123,9 @@ function render(){
   info.append(node('div',d.originalName,'row-title'));
   const a=account(d.accountId),p=prop(d.propertyId),v=provider(a?.providerId??null);
   info.append(node('div',[p?.name??'Объект не выбран',a?((v?.name??'')+' · ЛС '+a.number):'ЛС не выбран',d.period||'Период не указан'].join(' · '),'muted row-detail'));
-  info.append(node('div',d.confirmed?'Подтверждено · '+fmt(d.amount):d.recognition.status==='pending'?'Ожидает распознавания':d.recognition.status==='manual'?'Ручной ввод':('Черновик · '+fmt(d.recognition.amount)), 'row-detail'));
+  info.append(node('div',d.confirmed?'Подтверждено · '+fmt(d.amount):(d.recognition.status==='pending'||d.qr?.status==='pending')?'Ожидает распознавания':draft(d).status==='manual'?'Ручной ввод':('Черновик · '+fmt(draft(d).amount)), 'row-detail'));
+  info.append(node('small',qrStatus(d),'muted'));
+  if(qrWarnings(d).length)info.append(node('div','⚠ QR: требуется проверка','qr-warning'));
   if(d.preferred)info.append(node('small','Выбрана для сводки','muted'));
   const date=new Date(d.importedAt);
   info.append(node('div',(Number.isNaN(date.valueOf())?'':date.toLocaleDateString('ru-RU')+' · ')+Math.max(1,Math.round(d.size/1024))+' КБ','muted row-detail'));
@@ -145,8 +163,9 @@ async function recognizeIDs(ids:number[]){
  let failed=0;
  for(let i=0;i<ids.length;i++){
   reportStatus('Распознаём PDF '+(i+1)+' / '+ids.length+'…');
-  let text='';try{text=await extractPDF(await getService()!.PreviewDocument(ids[i]));}catch{/* manual fallback */}
-  try{await getService()!.RecognizeDocument(ids[i],text);}catch{failed++;}
+  let result:{text:string;status:string;codes:QRInput[]}={text:'',status:'error',codes:[]};
+  try{result=await extractPDF(await getService()!.PreviewDocument(ids[i]),png=>getService()!.DecodeQRImage(png));}catch{/* manual fallback */}
+  try{await getService()!.RecognizeDocumentQR(ids[i],result.text,result.status,result.codes);}catch{failed++;}
  }
  await refreshDocuments();reportStatus(failed?'Не удалось сохранить часть результатов.':'Распознавание завершено. Сверьте черновики с оригиналами.',failed?'error':'success');
 }
@@ -177,9 +196,9 @@ function openLink(d:DocumentRow){
  current=d;
  const s=el<HTMLSelectElement>('link-property');s.replaceChildren(new Option('Без объекта',''));
  for(const p of catalog.properties.filter(p=>p.active||p.id===d.propertyId))s.add(new Option(p.name+(p.active?'':' (архив)'),String(p.id)));
- const r=d.recognition;
+ const r=draft(d);
  const matches=catalog.accounts.filter(a=>a.active&&prop(a.propertyId)?.active&&provider(a.providerId)?.active&&provider(a.providerId)?.code===r.provider&&a.number===r.account&&(!d.propertyId||a.propertyId===d.propertyId));
- const suggestion=!d.accountId&&matches.length===1?matches[0]:undefined;
+ const suggestion=!d.accountId&&!qrWarnings(d).length&&matches.length===1?matches[0]:undefined;
  const property=d.propertyId??suggestion?.propertyId??null;
  s.value=property===null?'':String(property);
  accountChoices(d.accountId??suggestion?.id??null);el<HTMLInputElement>('link-period').value=d.period||r.period;
@@ -190,6 +209,24 @@ function openLink(d:DocumentRow){
  el<HTMLInputElement>('review-preferred').disabled=!d.active;
  const detected=catalog.providers.find(v=>v.code===r.provider)?.name;
  el('recognition-info').textContent=(detected?'Распознано: '+detected+' · ЛС '+(r.account||'неизвестен')+' · '+(r.period||'месяц неизвестен')+' · '+fmt(r.amount):'Нет распознанных данных. Введите значения с PDF вручную.')+(suggestion?' · Найдено точное совпадение ЛС.':'');
+ const qrArea=el('qr-details');qrArea.replaceChildren();
+ const summary=node('summary',qrStatus(d)+(qrWarnings(d).length?' · есть расхождения':''));
+ qrArea.append(summary);
+ (qrArea as HTMLDetailsElement).open=qrWarnings(d).length>0;
+ const source=d.recognition;
+ qrArea.append(node('p','Текст PDF: ЛС '+(source.account||'—')+' · '+(source.period||'—')+' · '+fmt(source.amount),'muted'));
+ for(const warning of qrWarnings(d))qrArea.append(node('p',warning,'qr-warning'));
+ for(const [i,q] of (d.qr?.codes??[]).entries()){
+  qrArea.append(node('h3','Код '+(i+1)+' · стр. '+q.page+' · '+q.format));
+  if(q.format==='ST00012'){
+   qrArea.append(node('p','ЛС '+(q.account||'—')+' · '+(q.period||'—')+' · '+fmt(q.amount)));
+   const labels:Record<string,string>={name:'Получатель',payeeinn:'ИНН',kpp:'КПП',personalacc:'Расчётный счёт',bankname:'Банк',bic:'БИК',correspacc:'Корр. счёт',persacc:'Лицевой счёт',paymperiod:'Период (как в QR)',sum:'Сумма в копейках',addamount:'Дополнительная сумма (как в QR)',purpose:'Назначение',payeraddress:'Адрес',lastname:'Фамилия',firstname:'Имя',middlename:'Отчество'};
+   const dl=node('dl','','qr-fields');
+   for(const [key,value] of Object.entries(q.fields)){dl.append(node('dt',labels[key]??key),node('dd',value||'—'));}
+   qrArea.append(dl);
+  }else if(q.raw){qrArea.append(node('p',q.format==='url'?'Ссылка (не открывается автоматически):':'Неподдерживаемый формат:','muted'),node('p',q.raw,'qr-raw'));}
+ }
+ qrArea.append(node('p','Реквизиты из QR не проверены банком. Дополнительные суммы и страховка не прибавляются автоматически.','muted'));
  el('link-name').textContent=d.originalName;el('link-error').hidden=true;linkDialog.showModal();
 }
 async function saveLink(event:Event){
@@ -265,7 +302,7 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
  for(const id of ['document-filter','document-provider','document-period','overview-property','overview-provider','unlinked-only','hidden-docs'])el(id).addEventListener('change',render);
  el('doc-archive-cancel').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('cancel'));
  el('doc-archive-confirm').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('ok'));
- el('recognize-all').addEventListener('click',()=>void recognizeBatch(documents.filter(d=>d.active&&d.recognition.status==='pending').map(d=>d.id)));
+ el('recognize-all').addEventListener('click',()=>void recognizeBatch(documents.filter(d=>d.active&&(d.recognition.status==='pending'||d.qr?.status==='pending')).map(d=>d.id)));
  el('period').addEventListener('change',()=>renderOverview());
  for(const id of ['link-property','link-account','link-period','review-amount','review-accrued'])el(id).addEventListener('input',()=>{el<HTMLInputElement>('review-confirm').checked=false;el<HTMLInputElement>('review-preferred').checked=false;});
  el('review-confirm').addEventListener('change',()=>{if(!el<HTMLInputElement>('review-confirm').checked)el<HTMLInputElement>('review-preferred').checked=false;});

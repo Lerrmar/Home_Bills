@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -51,15 +52,22 @@ func (s *Store) ImportDocument(ctx context.Context, name string, data []byte) (i
 }
 func (s *Store) Documents(ctx context.Context) ([]domain.Document, error) {
 	out := []domain.Document{}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.id,d.sha256,d.original_name,d.size,d.imported_at,d.source,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.active,d.recognition_status,d.detected_provider,d.detected_account,d.detected_period,d.detected_amount,d.detected_accrued,d.amount,d.accrued,d.confirmed,d.preferred FROM documents d LEFT JOIN accounts a ON a.id=d.account_id ORDER BY d.id DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT d.id,d.sha256,d.original_name,d.size,d.imported_at,d.source,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.active,d.recognition_status,d.detected_provider,d.detected_account,d.detected_period,d.detected_amount,d.detected_accrued,d.amount,d.accrued,d.confirmed,d.preferred,d.qr_json FROM documents d LEFT JOIN accounts a ON a.id=d.account_id ORDER BY d.id DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var d domain.Document
-		if err = rows.Scan(&d.ID, &d.SHA256, &d.OriginalName, &d.Size, &d.ImportedAt, &d.Source, &d.PropertyID, &d.AccountID, &d.Period, &d.Active, &d.Recognition.Status, &d.Recognition.Provider, &d.Recognition.Account, &d.Recognition.Period, &d.Recognition.Amount, &d.Recognition.Accrued, &d.Amount, &d.Accrued, &d.Confirmed, &d.Preferred); err != nil {
+		var qrJSON string
+		if err = rows.Scan(&d.ID, &d.SHA256, &d.OriginalName, &d.Size, &d.ImportedAt, &d.Source, &d.PropertyID, &d.AccountID, &d.Period, &d.Active, &d.Recognition.Status, &d.Recognition.Provider, &d.Recognition.Account, &d.Recognition.Period, &d.Recognition.Amount, &d.Recognition.Accrued, &d.Amount, &d.Accrued, &d.Confirmed, &d.Preferred, &qrJSON); err != nil {
 			return nil, err
+		}
+		if err = json.Unmarshal([]byte(qrJSON), &d.QR); err != nil {
+			return nil, err
+		}
+		if d.QR.Status == "pending" {
+			d.QR.Suggestion = d.Recognition
 		}
 		out = append(out, d)
 	}
@@ -153,6 +161,16 @@ func (s *Store) SetDocumentActive(ctx context.Context, id int64, active bool) er
 
 func (s *Store) SaveRecognition(ctx context.Context, id int64, r domain.Recognition) error {
 	res, err := s.db.ExecContext(ctx, "UPDATE documents SET recognition_status=?,detected_provider=?,detected_account=?,detected_period=?,detected_amount=?,detected_accrued=? WHERE id=?", r.Status, r.Provider, r.Account, r.Period, r.Amount, r.Accrued, id)
+	_, err = resultID(res, err, id)
+	return err
+}
+
+func (s *Store) SaveRecognitionQR(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis) error {
+	data, err := json.Marshal(q)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE documents SET recognition_status=?,detected_provider=?,detected_account=?,detected_period=?,detected_amount=?,detected_accrued=?,qr_json=? WHERE id=?", r.Status, r.Provider, r.Account, r.Period, r.Amount, r.Accrued, string(data), id)
 	_, err = resultID(res, err, id)
 	return err
 }

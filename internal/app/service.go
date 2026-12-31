@@ -22,6 +22,7 @@ type repository interface {
 	LinkDocument(context.Context, domain.DocumentLink) error
 	SetDocumentActive(context.Context, int64, bool) error
 	SaveRecognition(context.Context, int64, domain.Recognition) error
+	SaveRecognitionQR(context.Context, int64, domain.Recognition, domain.QRAnalysis) error
 }
 
 // Service exposes local application operations. Native file dialogs are bound separately.

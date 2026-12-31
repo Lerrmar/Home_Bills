@@ -8,6 +8,7 @@ import (
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
+	"github.com/Lerrmar/Home_Bills/internal/paymentqr"
 	"github.com/Lerrmar/Home_Bills/internal/recognition"
 )
 
@@ -125,6 +126,34 @@ func (s *Service) RecognizeDocument(id int64, text string) error {
 	defer cancel()
 	if err := s.repo.SaveRecognition(ctx, id, recognition.Parse(text)); err != nil {
 		return errors.New("Не удалось сохранить результат распознавания")
+	}
+	return nil
+}
+
+// DecodeQRImage is a local-only bridge for bounded PNG pages rendered by PDF.js.
+func (s *Service) DecodeQRImage(encoded string) ([]string, error) {
+	r, err := paymentqr.DecodePNG(encoded)
+	if err != nil {
+		return nil, errors.New("Не удалось разобрать изображение QR")
+	}
+	return r, nil
+}
+func (s *Service) RecognizeDocumentQR(id int64, text, status string, codes []domain.QRInput) error {
+	if s.repo == nil {
+		return errors.New("Локальная база недоступна")
+	}
+	if status != "scanned" && status != "partial" && status != "error" {
+		return errors.New("Неизвестный статус сканирования")
+	}
+	if len(codes) > paymentqr.MaxCodes {
+		return errors.New("Слишком много QR")
+	}
+	r := recognition.Parse(text)
+	q := paymentqr.Analyze(r, status, codes)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.repo.SaveRecognitionQR(ctx, id, r, q); err != nil {
+		return errors.New("Не удалось сохранить результаты распознавания")
 	}
 	return nil
 }

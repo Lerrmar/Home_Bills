@@ -317,3 +317,54 @@ func TestUpgradeV3AndReviewVersions(t *testing.T) {
 		t.Fatal("confirmed unknown")
 	}
 }
+
+func TestQRMigrationAndRecognitionPreserveConfirmed(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "homebills.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range migrationFiles[:4] {
+		b, e := migrations.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec(string(b)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	raw := demoPDF("migration qr")
+	hash := sha256.Sum256(raw)
+	if _, err = db.Exec("INSERT INTO properties(id,name) VALUES(1,'Demo'); INSERT INTO accounts(id,property_id,provider_id,external_account_number) VALUES(1,1,1,'000001'); PRAGMA user_version=4"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO documents(id,sha256,original_name,size,imported_at,source,account_id,period,amount,confirmed,preferred) VALUES(1,?,?,?,?, 'manual',1,'2026-11',100,1,1)", fmt.Sprintf("%x", hash), "demo.pdf", len(raw), "2026-12-01"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO document_blobs(document_id,content) VALUES(1,?)", raw); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	docs, err := s.Documents(ctx)
+	if err != nil || len(docs) != 1 || docs[0].QR.Status != "pending" || !docs[0].Confirmed || !docs[0].Preferred {
+		t.Fatal("migration lost previous data", err)
+	}
+	a := domain.QRAnalysis{Status: "found", Codes: []domain.PaymentQR{{Format: "ST00012", Page: 1, Fields: map[string]string{"persacc": "000001"}}}, Warnings: []string{"synthetic warning"}}
+	if err = s.SaveRecognitionQR(ctx, 1, domain.Recognition{Status: "partial"}, a); err != nil {
+		t.Fatal(err)
+	}
+	docs, err = s.Documents(ctx)
+	if err != nil || docs[0].QR.Status != "found" || docs[0].QR.Codes[0].Fields["persacc"] != "000001" || !docs[0].Confirmed || !docs[0].Preferred || *docs[0].Amount != 100 {
+		t.Fatal("QR save altered confirmed fields", err)
+	}
+	got, err := s.DocumentBytes(ctx, 1)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatal("original changed", err)
+	}
+}

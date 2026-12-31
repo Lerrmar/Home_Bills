@@ -16,7 +16,7 @@
         <button class="nav" data-page="catalog">Объекты и счета</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.5</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.1.5.1</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Без подключения к поставщикам</div></header>
@@ -65,6 +65,7 @@
         <form id="link-form">
           <h2 id="link-title">Проверить и привязать квитанцию</h2><p id="link-name" class="muted"></p>
           <p id="recognition-info" class="muted"></p>
+          <details id="qr-details" class="qr-details"></details>
           <div class="edit-fields">
             <label class="field">Объект<select id="link-property"></select></label>
             <label class="field">Лицевой счёт<select id="link-account"></select></label>
