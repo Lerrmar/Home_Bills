@@ -70,3 +70,10 @@ select,dialog input{font:inherit;color:var(--text);background:var(--card);border
 .danger-button:hover:not(:disabled){filter:brightness(.94);}
 .reset-panel .danger-button{margin-top:14px;}
 .reset-field{margin:16px 0;}
+.connection-state{font-weight:600;margin-top:8px;font-size:13px;color:var(--muted)}
+.connection-state.manual{color:var(--accent)}
+.connection-state.reauth,.connection-state.error{color:var(--danger)}
+.connection-actions{max-width:52%}
+.connection-refresh{margin:0;padding:7px 10px}
+#connections .settings-panel p{overflow-wrap:anywhere}
+@media(max-width:850px){.connection-actions{max-width:100%}}

@@ -37,3 +37,8 @@ Thumbs.db
 # Local-only UI harness and private test samples
 .ui-check/
 .private-bills/
+
+# Isolated browser credentials and non-secret session metadata
+HomeBills.BrowserProfiles/
+connection.json
+manager.lock

@@ -1,10 +1,11 @@
+import {initConnections,refreshConnections,type ConnectionService} from "./connections.js";
 import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,type DocumentService,type DesktopService} from "./documents.js";
 import {initCatalog, refreshCatalog, catalogBusy, type CatalogService} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
 type Service = CatalogService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void> };
-declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
+declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService }; connections?: { Manager?: ConnectionService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const period = el<HTMLInputElement>('period');
 const themeGroup = el<HTMLFieldSetElement>('theme-group');
@@ -26,11 +27,12 @@ function render() {
 }
 const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
- if (!['overview','settings','catalog','documents','payments'].includes(page)) return;
- for (const id of ['overview','settings','catalog','documents','payments']) el(id).hidden = id !== page;
+ if (!['overview','settings','catalog','documents','payments','connections'].includes(page)) return;
+ for (const id of ['overview','settings','catalog','documents','payments','connections']) el(id).hidden = id !== page;
+ if(page==='connections')void refreshConnections();
  if(page==='catalog')void refreshCatalog().catch(()=>report('Не удалось обновить справочник','error'));
  if(page==='documents'||page==='overview'||page==='payments')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
- el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : 'Настройки';
+ el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'connections' ? 'Подключения' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
   const active = button.dataset.page === page; button.classList.toggle('active',active);
   if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
@@ -74,5 +76,6 @@ async function start() {
  try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
+initConnections(()=>window.go?.connections?.Manager);
 void start();
 export {};
