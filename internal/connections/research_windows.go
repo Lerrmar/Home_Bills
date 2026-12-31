@@ -19,12 +19,14 @@ import (
 type researchFields struct {
 	researchMu sync.Mutex
 	research   *researchSession
+	diagnostic string
 }
 type ResearchState struct {
-	Phase    string `json:"phase"`
-	Provider string `json:"provider"`
-	Count    int    `json:"count"`
-	Message  string `json:"message"`
+	Phase      string `json:"phase"`
+	Provider   string `json:"provider"`
+	Count      int    `json:"count"`
+	Message    string `json:"message"`
+	Diagnostic string `json:"diagnostic"`
 }
 type researchSession struct {
 	phase, provider, message string
@@ -87,12 +89,31 @@ func startResearchProcess(exe, profile, portal string) (*researchProcess, error)
 	}
 	return &researchProcess{job: job, process: pi.Process, pid: pi.ProcessId}, nil
 }
+
+var kernel = windows.NewLazySystemDLL("kernel32.dll")
+var queryJob = kernel.NewProc("QueryInformationJobObject")
+var inJob = kernel.NewProc("IsProcessInJob")
+
 func (p *researchProcess) alive() bool {
 	if p == nil {
 		return false
 	}
-	state, err := windows.WaitForSingleObject(p.process, 0)
-	return err == nil && state == uint32(windows.WAIT_TIMEOUT)
+	var info struct {
+		Times                             [4]int64
+		Faults, Total, Active, Terminated uint32
+	}
+	ok, _, _ := queryJob.Call(uintptr(p.job), 1, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 0)
+	return ok != 0 && info.Active > 0
+}
+func (p *researchProcess) owns(pid uint32) bool {
+	h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if e != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var yes uint32
+	ok, _, _ := inJob.Call(uintptr(h), uintptr(p.job), uintptr(unsafe.Pointer(&yes)))
+	return ok != 0 && yes != 0
 }
 func (p *researchProcess) close() {
 	if p == nil {
@@ -127,11 +148,15 @@ func listenerTable(family uint32) ([]byte, error) {
 	return nil, errors.New("TCP table unavailable")
 }
 func verifyListener(port uint16, pid uint32) bool {
+	ok, _ := verifyListenerOwner(port, func(p uint32) bool { return p == pid })
+	return ok
+}
+func verifyListenerOwner(port uint16, owns func(uint32) bool) (bool, string) {
 	found := false
 	for _, family := range []uint32{windows.AF_INET, windows.AF_INET6} {
 		data, err := listenerTable(family)
 		if err != nil {
-			return false
+			return false, "tcp_table_unavailable"
 		}
 		count := int(binary.LittleEndian.Uint32(data[:4]))
 		stride, portOffset, pidOffset := 24, 8, 20
@@ -139,38 +164,42 @@ func verifyListener(port uint16, pid uint32) bool {
 			stride, portOffset, pidOffset = 56, 20, 52
 		}
 		if count > (len(data)-4)/stride {
-			return false
+			return false, "tcp_table_invalid"
 		}
 		for i := 0; i < count; i++ {
 			row := data[4+i*stride : 4+(i+1)*stride]
 			if binary.BigEndian.Uint16(row[portOffset:portOffset+2]) != port {
 				continue
 			}
-			if binary.LittleEndian.Uint32(row[pidOffset:pidOffset+4]) != pid {
-				return false
+			if !owns(binary.LittleEndian.Uint32(row[pidOffset : pidOffset+4])) {
+				return false, "foreign_owner"
 			}
 			if family == windows.AF_INET {
 				if row[4] != 127 || row[5] != 0 || row[6] != 0 || row[7] != 1 {
-					return false
+					return false, "not_loopback"
 				}
 				found = true
 			} else {
 				for j := 0; j < 15; j++ {
 					if row[j] != 0 {
-						return false
+						return false, "not_loopback"
 					}
 				}
 				if row[15] != 1 {
-					return false
+					return false, "not_loopback"
 				}
 			}
 		}
 	}
-	return found
+	if found {
+		return true, "verified"
+	}
+	return false, "listener_missing"
 }
 func waitEndpoint(profile string, p *researchProcess) (string, error) {
 	path := filepath.Join(profile, "DevToolsActivePort")
-	limit := time.Now().Add(12 * time.Second)
+	limit := time.Now().Add(30 * time.Second)
+	reason := "marker_missing"
 	for time.Now().Before(limit) && p.alive() {
 		if err := (windowsPlatform{}).checkPath(path); err == nil {
 			info, e := os.Stat(path)
@@ -179,20 +208,36 @@ func waitEndpoint(profile string, p *researchProcess) (string, error) {
 				if e == nil {
 					endpoint, e := research.Endpoint(string(bytes))
 					if e == nil {
-						u, _ := url.Parse(endpoint)
-						port, _ := strconv.Atoi(u.Port())
-						if verifyListener(uint16(port), p.pid) {
+						if ok, why := p.verify(endpoint); ok {
 							return endpoint, nil
+						} else {
+							reason = why
 						}
+					} else {
+						reason = "marker_incomplete"
 					}
 				}
 			}
 		} else if !os.IsNotExist(err) {
-			return "", errors.New("invalid endpoint path")
+			return "", errors.New("marker_unsafe")
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	return "", errors.New("CDP endpoint unavailable")
+	if !p.alive() {
+		reason = "process_exited"
+	}
+	return "", errors.New(reason)
+}
+func (p *researchProcess) verify(endpoint string) (bool, string) {
+	u, e := url.Parse(endpoint)
+	if e != nil {
+		return false, "marker_invalid"
+	}
+	port, e := strconv.Atoi(u.Port())
+	if e != nil {
+		return false, "marker_invalid"
+	}
+	return verifyListenerOwner(uint16(port), p.owns)
 }
 func researchHosts(code string) []string {
 	// No wildcards: Resident ID is known to redirect between these two official origins.
@@ -214,6 +259,7 @@ func (m *Manager) StartResearch(code string) error {
 	if m.research != nil && (m.research.phase == "ready" || m.research.phase == "recording") {
 		return errors.New("Сначала завершите текущее исследование.")
 	}
+	m.diagnostic = "checking"
 	p, err := find(code)
 	if err != nil {
 		return err
@@ -268,20 +314,43 @@ func (m *Manager) StartResearch(code string) error {
 	}
 	process, err := startResearchProcess(exe, profile, p.URL)
 	if err != nil {
+		m.diagnostic = "launch_failed"
 		return errors.New("Не удалось запустить изолированный режим исследования.")
 	}
 	endpoint, err := waitEndpoint(profile, process)
 	if err != nil {
+		m.diagnostic = err.Error()
 		process.close()
 		return errors.New("Не удалось проверить локальный CDP-порт Edge. Исследование отменено.")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	client, err := research.Connect(ctx, endpoint)
-	if err != nil {
+	var client *research.Client
+	for attempt := 0; attempt < 3; attempt++ {
+		if ok, why := process.verify(endpoint); !ok {
+			m.diagnostic = why
+			break
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		client, err = research.Connect(ctx, endpoint)
+		cancel()
+		if err == nil {
+			if ok, why := process.verify(endpoint); ok {
+				m.diagnostic = "verified"
+				break
+			} else {
+				m.diagnostic = why
+				client.Close()
+				client = nil
+				break
+			}
+		}
+		m.diagnostic = "handshake_failed"
+		time.Sleep(250 * time.Millisecond)
+	}
+	if client == nil {
 		process.close()
 		return errors.New("Не удалось подключиться к локальному CDP.")
 	}
+
 	rs := &researchSession{phase: "ready", provider: code, recorder: research.NewRecorder(code), client: client, process: process, unlock: unlock, expires: time.Now().Add(5 * time.Minute)}
 	m.research = rs
 	release = false
@@ -331,6 +400,7 @@ func (m *Manager) monitorResearch(s *researchSession) {
 			case e := <-s.captureDone:
 				s.captureDone = nil
 				if e != nil {
+					m.diagnostic = "capture_interrupted"
 					m.finishResearch(s, "error", "CDP прервал запись. Доступен частичный отчёт.")
 				} else {
 					m.finishResearch(s, "stopped", "Запись завершена.")
@@ -378,9 +448,9 @@ func (m *Manager) ResearchStatus() ResearchState {
 	m.researchMu.Lock()
 	defer m.researchMu.Unlock()
 	if s := m.research; s != nil {
-		return ResearchState{Phase: s.phase, Provider: s.provider, Count: s.recorder.Count(), Message: s.message}
+		return ResearchState{Phase: s.phase, Provider: s.provider, Count: s.recorder.Count(), Message: s.message, Diagnostic: m.diagnostic}
 	}
-	return ResearchState{Phase: "idle"}
+	return ResearchState{Phase: "idle", Diagnostic: m.diagnostic}
 }
 func (m *Manager) PreviewResearch() (string, error) {
 	m.researchMu.Lock()
@@ -400,4 +470,24 @@ func (m *Manager) ResearchExportData() (string, error) {
 		return "", errors.New("Сначала просмотрите завершённый отчёт.")
 	}
 	return s.report, nil
+}
+
+func (m *Manager) ResearchCandidates() []research.Candidate {
+	m.researchMu.Lock()
+	defer m.researchMu.Unlock()
+	if s := m.research; s != nil && s.phase == "recording" {
+		return s.recorder.Candidates()
+	}
+	return []research.Candidate{}
+}
+func (m *Manager) ResearchGuide(page, visit int, selector, label string) error {
+	m.researchMu.Lock()
+	defer m.researchMu.Unlock()
+	s := m.research
+	if s == nil || s.phase != "recording" {
+		return errors.New("Запись не активна.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return s.client.Guide(ctx, research.Candidate{Page: page, Visit: visit, Selector: selector, Label: label})
 }

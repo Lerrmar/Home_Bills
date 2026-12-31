@@ -13,7 +13,7 @@ import (
 )
 
 func TestCDPObservationClosedCommands(t *testing.T) {
-	allowed := set("Browser.setDownloadBehavior", "Target.getTargets", "Target.attachToTarget", "Page.enable", "Page.getFrameTree", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument")
+	allowed := set("Browser.setDownloadBehavior", "Target.setDiscoverTargets", "Target.getTargets", "Target.attachToTarget", "Page.enable", "Page.getFrameTree", "Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument")
 	done := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		ws, e := (&websocket.Upgrader{}).Upgrade(w, q, nil)
@@ -57,7 +57,7 @@ func TestCDPObservationClosedCommands(t *testing.T) {
 				}
 				send("Runtime.executionContextCreated", "session", map[string]any{"context": map[string]any{"id": 7, "name": "HomeBillsResearch", "auxData": map[string]string{"frameId": "frame"}}})
 				send("Runtime.bindingCalled", "session", map[string]any{"executionContextId": 7, "name": "hbResearchEmit", "payload": `{"kind":"click","node":{"selector":"button:nth-of-type(1)","tag":"button","label":"download","text":"PRIVATE"}}`})
-				send("Browser.downloadWillBegin", "", map[string]string{"guid": "PRIVATE", "frameId": "frame", "suggestedFilename": "PRIVATE.pdf", "url": "https://example.test/PRIVATE"})
+				send("Browser.downloadWillBegin", "", map[string]string{"guid": "PRIVATE", "frameId": "frame", "suggestedFilename": "PRIVATE.pdf", "url": "https://my.residentid.ru/PRIVATE"})
 				send("Browser.downloadProgress", "", map[string]string{"guid": "PRIVATE", "state": "completed", "filePath": "PRIVATE"})
 				send("Page.frameNavigated", "session", map[string]any{"frame": map[string]string{"id": "frame", "url": "https://evil.test/"}})
 				send("Runtime.bindingCalled", "session", map[string]any{"executionContextId": 7, "name": "hbResearchEmit", "payload": `{"kind":"navigation","route":"home"}`})
@@ -83,13 +83,31 @@ func TestCDPObservationClosedCommands(t *testing.T) {
 		t.Fatal("no events")
 	}
 	deadline := time.Now().Add(time.Second)
-	for r.Count() < 3 && time.Now().Before(deadline) {
+	for r.Count() < 4 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	time.Sleep(30 * time.Millisecond)
 	cancel()
 	<-result
-	if r.Count() != 3 || strings.Contains(r.JSON(), "PRIVATE") {
+	if r.Count() != 4 || strings.Contains(r.JSON(), "PRIVATE") {
 		t.Fatal("event isolation failed")
+	}
+}
+
+func TestTabAndPDFMetadata(t *testing.T) {
+	r := NewRecorder("rks")
+	s := capture{pages: map[string]*page{}, targets: map[string]string{}, tracked: map[string]int{}, kinds: map[string]string{}, openers: map[string]int{}, hosts: []string{"lk.rks-energo.ru"}, recorder: r}
+	s.track(targetInfo{TargetID: "a", Type: "page", URL: "https://lk.rks-energo.ru"})
+	r.Accept(1, `{"kind":"navigation","route":"home"}`)
+	s.track(targetInfo{TargetID: "b", Type: "page", OpenerID: "a", URL: "blob:https://lk.rks-energo.ru/PRIVATE"})
+	s.track(targetInfo{TargetID: "b", Type: "page", OpenerID: "a", URL: "blob:https://lk.rks-energo.ru/PRIVATE"})
+	s.pages["s"] = &page{number: 1, allowed: true, frame: "main", frames: map[string]bool{"main": true, "child": true}}
+	s.event(message{Method: "Browser.downloadWillBegin", Params: json.RawMessage(`{"guid":"PRIVATE","frameId":"child","url":"blob:https://lk.rks-energo.ru/PRIVATE","suggestedFilename":"PRIVATE.pdf"}`)})
+	s.event(message{Method: "Browser.downloadProgress", Params: json.RawMessage(`{"guid":"PRIVATE","state":"completed"}`)})
+	s.event(message{Method: "Target.targetDestroyed", Params: json.RawMessage(`{"targetId":"b"}`)})
+	var rep Report
+	_ = json.Unmarshal([]byte(r.JSON()), &rep)
+	if len(rep.Events) != 7 || rep.Events[4].Page != 1 || len(rep.Edges) != 1 || strings.Contains(r.JSON(), "PRIVATE") {
+		t.Fatal("tab/pdf capture", rep.Events)
 	}
 }

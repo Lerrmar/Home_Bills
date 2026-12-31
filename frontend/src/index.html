@@ -18,7 +18,7 @@
         <button class="nav" data-page="connections">Подключения</button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.2.2.3</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.2.2.7</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Синхронизация пока не подключена</div></header>
@@ -164,7 +164,9 @@
           <p><strong id="research-phase">Ожидание запуска</strong> · событий: <span id="research-count">0</span></p>
           <div class="research-actions"><button type="button" class="action" id="research-launch">Открыть исследование</button><button type="button" class="action" id="research-record" disabled>Начать запись</button><button type="button" class="secondary" id="research-stop" disabled>Остановить</button></div>
           <div class="research-actions"><button type="button" class="secondary" id="research-preview" disabled>Предпросмотр JSON</button><button type="button" class="secondary" id="research-export" disabled>Экспорт JSON</button></div>
-          <div id="research-json-wrap" hidden><label class="field">Обезличенный отчёт<textarea id="research-json" readonly spellcheck="false" rows="12"></textarea></label></div>
+          <p id="research-diagnostic" class="muted" aria-live="polite"></p>
+          <div id="research-guide-wrap" hidden><label class="field">Раздел для исследования<select id="research-candidate"></select></label><p>Программа выделит раздел в Edge; переход выполняете вы. Оплата, выход и формы исключены.</p><label><input id="research-guide-confirm" type="checkbox"> Подтверждаю выделение этого раздела</label><div class="research-actions"><button type="button" class="secondary" id="research-guide" disabled>Показать раздел в Edge</button></div></div>
+          <div id="research-json-wrap" hidden><h3>Карта переходов</h3><div id="research-map"></div><h3>Обезличенные визуальные снимки</h3><p>Реконструкция расположения элементов без исходных пикселей, текста и QR.</p><label class="field">Снимок<select id="research-visual"></select></label><img id="research-image" alt="Обезличенная схема страницы" style="max-width:100%;height:auto" hidden><label class="field">Обезличенный отчёт<textarea id="research-json" readonly spellcheck="false" rows="12"></textarea></label></div>
           <div class="dialog-actions archive-actions"><button type="button" class="secondary" id="research-close">Закрыть</button></div>
         </dialog>
         <dialog id="connection-forget" aria-labelledby="connection-forget-title"><form id="connection-forget-form"><h2 id="connection-forget-title">Удалить профиль?</h2><p id="connection-forget-name"></p><p>Будут удалены локальные cookies, кэш и настройки браузера этого поставщика. Это не выход на сервере. Закройте все окна и фоновые процессы Edge. База квитанций и платежей останется без изменений.</p><label class="field reset-field">Введите УДАЛИТЬ<input id="connection-confirm" autocomplete="off" required></label><div class="dialog-actions archive-actions"><button type="button" class="secondary" id="connection-forget-cancel">Отмена</button><button type="submit" class="danger-button" id="connection-forget-submit" disabled>Удалить профиль</button></div></form></dialog>

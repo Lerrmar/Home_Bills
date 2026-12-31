@@ -76,3 +76,31 @@ func TestEndpointAndOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestSchema2PrivacyGraphAndGuide(t *testing.T) {
+	r := NewRecorder("rks")
+	r.Tab("tab_open", 1, 0)
+	r.Accept(1, `{"kind":"navigation","route":"accounts","template":"/accounts/*"}`)
+	r.Accept(1, `{"kind":"snapshot","nodes":[{"selector":"table","tag":"table","visible":true,"rect":{"x":0,"y":0,"w":1000,"h":500}},{"selector":"table > tr","tag":"tr","parent":1},{"selector":"table > tr > td","tag":"td","parent":2,"classes":["table-cell","PRIVATE"]},{"selector":"button","tag":"button","label":"receipts","visible":true,"guide":true,"control":"button","rect":{"x":10,"y":10,"w":50,"h":40}},{"selector":"input","tag":"input","label":"receipts","guide":true,"visible":true},{"selector":"a","tag":"a","label":"receipts","guide":true,"visible":true,"link":"external"}]}`)
+	c := r.Candidates()
+	if len(c) != 1 || !r.Guide(c[0]) {
+		t.Fatal("guide", c)
+	}
+	r.Tab("tab_open", 2, 1)
+	r.Tab("pdf_candidate", 2, 1)
+	r.Tab("tab_closed", 2, 1)
+	r.Accept(1, `{"kind":"navigation","route":"receipts","template":"/PRIVATE"}`)
+	if r.Guide(c[0]) {
+		t.Fatal("stale guide")
+	}
+	var rep Report
+	if json.Unmarshal([]byte(r.JSON()), &rep) != nil {
+		t.Fatal("json")
+	}
+	if rep.Schema != 2 || len(rep.Edges) != 2 || len(rep.Visuals) != 1 || rep.Events[2].Nodes[2].Parent != 2 || strings.Contains(r.JSON(), "PRIVATE") {
+		t.Fatal("schema/privacy/map")
+	}
+	if !strings.HasPrefix(rep.Visuals[0].PNG, "iVBORw0KGgo") {
+		t.Fatal("PNG")
+	}
+}
