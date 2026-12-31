@@ -1,0 +1,238 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/Lerrmar/Home_Bills/internal/domain"
+)
+
+func demoPDF(note string) []byte {
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := []int{0}
+	objects := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >>", "<< /Length 0 >>\nstream\n\nendstream"}
+	for i, obj := range objects {
+		offsets = append(offsets, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	fmt.Fprintf(&b, "%% %s\n", note)
+	x := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(offsets))
+	for _, o := range offsets[1:] {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), x)
+	return b.Bytes()
+}
+func TestUpgradeV2PreservesCatalog(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "homebills.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range migrationFiles[:2] {
+		b, e := migrations.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec(string(b)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, err = db.Exec("UPDATE preferences SET theme='dark',period='2026-11'; INSERT INTO properties(id,name) VALUES(9,'Demo property'); INSERT INTO accounts(property_id,provider_id,external_account_number) VALUES(9,1,'000-DEMO'); PRAGMA user_version=2"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	p, err := s.Preferences(ctx)
+	if err != nil || p.Theme != "dark" || p.Period != "2026-11" {
+		t.Fatal(p, err)
+	}
+	c, err := s.Catalog(ctx)
+	if err != nil || len(c.Accounts) != 1 || c.Accounts[0].Number != "000-DEMO" || len(c.Providers) != 4 {
+		t.Fatal(c, err)
+	}
+	docs, err := s.Documents(ctx)
+	if err != nil || len(docs) != 0 {
+		t.Fatal(docs, err)
+	}
+}
+func TestDocumentLifecycle(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, err := s.SaveProperty(ctx, domain.Property{Name: "Demo A", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := s.SaveProperty(ctx, domain.Property{Name: "Demo B", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.SaveAccount(ctx, domain.Account{PropertyID: p1, ProviderID: 1, Number: "000-DEMO", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdf := demoPDF("synthetic 1")
+	id, dup, err := s.ImportDocument(ctx, "demo.pdf", pdf)
+	if err != nil || dup {
+		t.Fatal(id, dup, err)
+	}
+	again, dup, err := s.ImportDocument(ctx, "renamed.pdf", pdf)
+	if err != nil || !dup || again != id {
+		t.Fatal(again, dup, err)
+	}
+	rev, dup, err := s.ImportDocument(ctx, "demo.pdf", demoPDF("synthetic 2"))
+	if err != nil || dup || rev == id {
+		t.Fatal(rev, dup, err)
+	}
+	if _, _, err = s.ImportDocument(ctx, "corrupt.pdf", []byte("broken")); err == nil {
+		t.Fatal("broken accepted")
+	}
+	if err = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p2, AccountID: &a}); !errors.Is(err, domain.ErrDocumentLink) {
+		t.Fatal(err)
+	}
+	if err = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p1, AccountID: &a, Period: "2026-11"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.LinkDocument(ctx, domain.DocumentLink{ID: rev, PropertyID: &p1, AccountID: &a, Period: "2026-11"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SaveAccount(ctx, domain.Account{ID: a, PropertyID: p2, ProviderID: 1, Number: "000-DEMO", Active: true}); !errors.Is(err, domain.ErrAccountHasDocuments) {
+		t.Fatal(err)
+	}
+	if err = s.SetDocumentActive(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, dup, err = s.ImportDocument(ctx, "renamed.pdf", pdf); !dup || err != nil {
+		t.Fatal(dup, err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	docs, err := s.Documents(ctx)
+	if err != nil || len(docs) != 2 {
+		t.Fatal(docs, err)
+	}
+	d := docs[1]
+	digest := fmt.Sprintf("%x", sha256.Sum256(pdf))
+	if d.ID != id || d.Active || d.OriginalName != "demo.pdf" || d.SHA256 != digest || *d.PropertyID != p1 || *d.AccountID != a || d.Period != "2026-11" {
+		t.Fatal(d)
+	}
+	got, err := s.DocumentBytes(ctx, id)
+	if err != nil || !bytes.Equal(got, pdf) {
+		t.Fatal("not exact", err)
+	}
+	if err = s.SetDocumentActive(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE document_blobs SET content=? WHERE document_id=?", demoPDF("tamper"), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DocumentBytes(ctx, id); err == nil {
+		t.Fatal("corrupt archive accepted")
+	}
+}
+func TestConcurrentDuplicate(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var wg sync.WaitGroup
+	out := make(chan bool, 8)
+	data := demoPDF("concurrent")
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, dup, e := s.ImportDocument(ctx, "x.pdf", data)
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			out <- dup
+		}()
+	}
+	wg.Wait()
+	close(out)
+	n := 0
+	for dup := range out {
+		if !dup {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatal(n)
+	}
+}
+func TestDocumentImportRollback(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.db.Exec("CREATE TRIGGER reject_blob BEFORE INSERT ON document_blobs BEGIN SELECT RAISE(ABORT,'test'); END;"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.ImportDocument(ctx, "x.pdf", demoPDF("rollback")); err == nil {
+		t.Fatal("expected failure")
+	}
+	docs, err := s.Documents(ctx)
+	if err != nil || len(docs) != 0 {
+		t.Fatal(docs, err)
+	}
+}
+
+func TestMigrationThreeRollsBack(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "homebills.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, path := range migrationFiles[:2] {
+		body, e := migrations.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec(string(body)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, err = db.Exec("PRAGMA user_version=2; CREATE TABLE document_blobs(id INTEGER PRIMARY KEY);"); err != nil {
+		t.Fatal(err)
+	}
+	if err = migrate(context.Background(), db); err == nil {
+		t.Fatal("expected conflict")
+	}
+	var v, n int
+	if err = db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
+		t.Fatal(v, err)
+	}
+	if err = db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='documents'").Scan(&n); err != nil || n != 0 {
+		t.Fatal("partial migration", n, err)
+	}
+}

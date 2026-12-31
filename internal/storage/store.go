@@ -17,9 +17,9 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 
-var migrationFiles = []string{"migrations/001_preferences.sql", "migrations/002_catalog.sql"}
+var migrationFiles = []string{"migrations/001_preferences.sql", "migrations/002_catalog.sql", "migrations/003_documents.sql"}
 
 type Store struct{ db *sql.DB }
 

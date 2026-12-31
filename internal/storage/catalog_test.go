@@ -40,7 +40,7 @@ func TestUpgradeV1PreservesPreferences(t *testing.T) {
 		t.Fatalf("catalog: %+v %v", c, err)
 	}
 	var v int
-	if err = s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != SchemaVersion {
 		t.Fatalf("version %d %v", v, err)
 	}
 	if err = s.Close(); err != nil {

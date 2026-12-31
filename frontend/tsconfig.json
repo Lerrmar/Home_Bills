@@ -1,1 +1,1 @@
-{"compilerOptions":{"target":"ES2022","module":"ES2022","strict":true,"lib":["ES2022","DOM","DOM.Iterable"],"rootDir":"src","outDir":"dist","noEmitOnError":true},"include":["src/**/*.ts"]}
+{"compilerOptions":{"target":"ES2022","module":"ES2022","strict":true,"lib":["ES2022","DOM","DOM.Iterable"],"rootDir":"src","outDir":"dist","noEmitOnError":true,"moduleResolution":"bundler","skipLibCheck":true},"include":["src/**/*.ts"]}

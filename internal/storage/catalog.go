@@ -153,6 +153,15 @@ func (s *Store) SaveAccount(ctx context.Context, a domain.Account) (int64, error
 			return 0, domain.ErrInactiveParent
 		}
 	}
+	if a.ID != 0 {
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM documents d JOIN accounts old ON old.id=d.account_id WHERE old.id=? AND old.property_id<>?", a.ID, a.PropertyID).Scan(&count); err != nil {
+			return 0, err
+		}
+		if count > 0 {
+			return 0, domain.ErrAccountHasDocuments
+		}
+	}
 	key := strings.ToLower(a.Namespace)
 	var res sql.Result
 	if a.ID == 0 {

@@ -16,9 +16,14 @@ type repository interface {
 	SaveProperty(context.Context, domain.Property) (int64, error)
 	SaveProvider(context.Context, domain.Provider) (int64, error)
 	SaveAccount(context.Context, domain.Account) (int64, error)
+	ImportDocument(context.Context, string, []byte) (int64, bool, error)
+	Documents(context.Context) ([]domain.Document, error)
+	DocumentBytes(context.Context, int64) ([]byte, error)
+	LinkDocument(context.Context, domain.DocumentLink) error
+	SetDocumentActive(context.Context, int64, bool) error
 }
 
-// Service is the only object exposed to the UI; no filesystem or network actions.
+// Service exposes local application operations. Native file dialogs are bound separately.
 type Service struct{ repo repository }
 
 func New(repo repository) *Service { return &Service{repo: repo} }

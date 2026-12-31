@@ -1,9 +1,10 @@
+import {initDocuments,refreshDocuments,importDropped,type DocumentService,type DesktopService} from "./documents.js";
 import {initCatalog, type CatalogService} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
-type Service = CatalogService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences> };
-declare global { interface Window { go?: { app?: { Service?: Service } } } }
+type Service = CatalogService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences> };
+declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const period = el<HTMLInputElement>('period');
 const themeGroup = el<HTMLFieldSetElement>('theme-group');
@@ -25,9 +26,10 @@ function render() {
 }
 const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
- if (!['overview','settings','catalog'].includes(page)) return;
- for (const id of ['overview','settings','catalog']) el(id).hidden = id !== page;
- el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : 'Настройки';
+ if (!['overview','settings','catalog','documents'].includes(page)) return;
+ for (const id of ['overview','settings','catalog','documents']) el(id).hidden = id !== page;
+ if(page==='documents'||page==='overview')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
+ el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
   const active = button.dataset.page === page; button.classList.toggle('active',active);
   if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
@@ -45,8 +47,9 @@ period.addEventListener('change',()=> { if (state) void save({...state.preferenc
 for (const input of document.querySelectorAll<HTMLInputElement>('input[name=theme]')) input.addEventListener('change',()=>{ if (state && input.checked) void save({...state.preferences,theme:input.value as Theme}); });
 reset.addEventListener('click',()=> { if (state) void save({...state.preferences,period:''}); });
 for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) button.addEventListener('click',()=>switchPage(button.dataset.page ?? ''));
+el('overview-import').addEventListener('click',()=>switchPage('documents'));
 async function start() {
- try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>importDropped(paths),true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
 void start();
