@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
+	"github.com/Lerrmar/Home_Bills/internal/recognition"
 )
 
 type propertyMatch struct {
@@ -42,12 +43,15 @@ func matchingProperties(ctx context.Context, tx *sql.Tx, key string) ([]property
 // RecognizeAndRoute persists recognition and routing in one transaction. Explicit
 // user decisions, even an intentional unlink, are never overwritten.
 func (s *Store) RecognizeAndRoute(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string) error {
-	return s.recognizeAndRoute(ctx, id, r, q, address, false)
+	return s.recognizeAndRoute(ctx, id, r, q, address, false, nil, false)
 }
 func (s *Store) RetryDraftRouting(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string) error {
-	return s.recognizeAndRoute(ctx, id, r, q, address, true)
+	return s.recognizeAndRoute(ctx, id, r, q, address, true, nil, false)
 }
-func (s *Store) recognizeAndRoute(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string, retry bool) error {
+func (s *Store) RecognizeBundle(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string, retry bool, meters []recognition.MeterReading, saveMeters bool) error {
+	return s.recognizeAndRoute(ctx, id, r, q, address, retry, meters, saveMeters)
+}
+func (s *Store) recognizeAndRoute(ctx context.Context, id int64, r domain.Recognition, q domain.QRAnalysis, address string, retry bool, meters []recognition.MeterReading, saveMeters bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -66,6 +70,15 @@ func (s *Store) recognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 	}
 	if _, e = tx.ExecContext(ctx, "UPDATE documents SET recognition_status=?,detected_provider=?,detected_account=?,detected_period=?,detected_amount=?,detected_accrued=?,qr_json=?,detected_address=? WHERE id=?", r.Status, r.Provider, r.Account, r.Period, r.Amount, r.Accrued, string(raw), address, id); e != nil {
 		return e
+	}
+	if saveMeters {
+		data, e := json.Marshal(meters)
+		if e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO meter_documents(document_id,readings) VALUES(?,?) ON CONFLICT(document_id) DO UPDATE SET readings=excluded.readings", id, string(data)); e != nil {
+			return e
+		}
 	}
 	finish := func(status string) error {
 		if _, e := tx.ExecContext(ctx, "UPDATE documents SET auto_status=? WHERE id=?", status, id); e != nil {

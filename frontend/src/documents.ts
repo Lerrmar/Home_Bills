@@ -2,7 +2,7 @@ import {extractPDF,type QRInput} from './extract.js';
 import {refreshCatalog,type Catalog,type CatalogService} from './catalog.js';
 import type {PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask} from 'pdfjs-dist';
 type Recognition={status:string;provider:string;account:string;period:string;amount:number|null;accrued:number|null};
-type PaymentQR={format:string;page:number;fields:Record<string,string>;raw?:string;provider:string;account:string;period:string;amount:number|null;issues:string[]};
+type PaymentQR={format:string;page:number;fields:Record<string,string>;raw?:string;hasRaw?:boolean;provider:string;account:string;period:string;amount:number|null;issues:string[]};
 type QRAnalysis={status:string;codes:PaymentQR[];warnings:string[];suggestion:Recognition};
 type DocumentRow={id:number;sha256:string;originalName:string;size:number;importedAt:string;source:string;propertyId:number|null;accountId:number|null;period:string;active:boolean;recognition:Recognition;qr:QRAnalysis;amount:number|null;accrued:number|null;confirmed:boolean;preferred:boolean;confirmationSource:string;autoStatus:string;detectedAddress:string};
 type Payment={id:number;documentId:number;accountId:number;period:string;amount:number;paidOn:string;reference:string;note:string;createdAt:string;voidedAt:string;voidReason:string;receiptName:string;receiptSize:number};
@@ -12,6 +12,9 @@ export type WatchSettings={folder:string;enabled:boolean;intervalSeconds:number}
 export type Report={items:{name:string;status:string;message:string;documentId:number}[];added:number;duplicates:number;failed:number;truncated:boolean};
 export type DocumentService={
  GetDocuments():Promise<DocumentRow[]>;
+ GetBillingSnapshot():Promise<{documents:DocumentRow[];catalog:Catalog;payments:Payment[]}>;
+ GetDocumentQR(id:number):Promise<QRAnalysis>;
+ RecognizeDocumentBundle(id:number,text:string,meterText:string,status:string,codes:QRInput[],retry:boolean):Promise<void>;
  PaymentQRImage(id:number):Promise<string>;
  GetPayments():Promise<Payment[]>;
  AddPayment(p:PaymentInput):Promise<number>;
@@ -43,7 +46,26 @@ let paymentTarget:DocumentRow|undefined,voidTarget:Payment|undefined,receiptPrev
 const paymentDialog=el<HTMLDialogElement>('payment-dialog'),voidDialog=el<HTMLDialogElement>('void-payment-dialog');
 const receiptImage=el<HTMLImageElement>('receipt-image');
 let catalog:Catalog={properties:[],providers:[],accounts:[]};
-let ready=false,busy=false,refreshID=0;
+let ready=false,busy=false,refreshID=0,dirty=true,catalogEpoch=0;
+let archivePage=0,paymentPage=0;
+const pageSize=100;
+const docsByID=new Map<number,DocumentRow>();
+const docsByKey=new Map<string,DocumentRow[]>();
+const paidByKey=new Map<string,number>();
+const propsByID=new Map<number,Catalog['properties'][number]>();
+const accountsByID=new Map<number,Catalog['accounts'][number]>();
+const providersByID=new Map<number,Catalog['providers'][number]>();
+const providersByCode=new Map<string,Catalog['providers'][number]>();
+const key=(id:number|null,period:string)=>id+':'+period;
+function reindex(){
+ for(const m of [docsByID,docsByKey,paidByKey,propsByID,accountsByID,providersByID,providersByCode])m.clear();
+ for(const p of catalog.properties)propsByID.set(p.id,p);
+ for(const a of catalog.accounts)accountsByID.set(a.id,a);
+ for(const v of catalog.providers){providersByID.set(v.id,v);providersByCode.set(v.code,v);}
+ for(const d of documents){docsByID.set(d.id,d);if(d.active&&d.accountId!==null&&d.period){const k=key(d.accountId,d.period);let items=docsByKey.get(k);if(!items){items=[];docsByKey.set(k,items);}items.push(d);}}
+ for(const p of payments)if(!p.voidedAt){const k=key(p.accountId,p.period);paidByKey.set(k,(paidByKey.get(k)??0)+p.amount);}
+}
+
 let current:DocumentRow|undefined;
 let generation=0, loading:PDFDocumentLoadingTask|undefined, pdf:PDFDocumentProxy|undefined, rendering:RenderTask|undefined;
 let pageNumber=1, zoom=false;
@@ -53,11 +75,11 @@ let library:typeof import('pdfjs-dist')|undefined;
 function action(label:string,fn:()=>void,primary=false){
  const b=node('button',label,primary?'action':'secondary');b.type='button';b.disabled=busy||!ready;b.addEventListener('click',fn);return b;
 }
-const prop=(id:number|null)=>catalog.properties.find(p=>p.id===id);
-const account=(id:number|null)=>catalog.accounts.find(a=>a.id===id);
-const provider=(id:number|null)=>catalog.providers.find(p=>p.id===id);
+const prop=(id:number|null)=>id===null?undefined:propsByID.get(id);
+const account=(id:number|null)=>id===null?undefined:accountsByID.get(id);
+const provider=(id:number|null)=>id===null?undefined:providersByID.get(id);
 const draft=(d:DocumentRow)=>d.qr?.status==='pending'?d.recognition:(d.qr?.suggestion??d.recognition);
-const qrStatus=(d:DocumentRow)=>({pending:'QR ещё не проверен',found:'QR найдено: '+(d.qr?.codes.length??0),not_found:'QR не найден',partial:'QR: неполное сканирование',error:'QR: ошибка сканирования'}[d.qr?.status]??'QR неизвестен');
+const qrStatus=(d:DocumentRow)=>({pending:'QR ещё не проверен',found:'QR найдено: '+(d.qr?.codes?.length??0),not_found:'QR не найден',partial:'QR: неполное сканирование',error:'QR: ошибка сканирования'}[d.qr?.status]??'QR неизвестен');
 function qrWarnings(d:DocumentRow):string[]{
  const warnings=[...(d.qr?.warnings??[])];if(!d.confirmed)return warnings;
  const a=account(d.accountId);
@@ -69,7 +91,7 @@ function qrWarnings(d:DocumentRow):string[]{
  return warnings;
 }
 const fmt=(n:number|null)=>n===null?'—':(n/100).toLocaleString('ru-RU',{style:'currency',currency:'RUB'});
-const paidFor=(accountId:number|null,period:string)=>payments.filter(p=>!p.voidedAt&&p.accountId===accountId&&p.period===period).reduce((n,p)=>n+p.amount,0);
+const paidFor=(accountId:number|null,period:string)=>paidByKey.get(key(accountId,period))??0;
 const remainingFor=(d:DocumentRow)=>Math.max(0,(d.amount??0)-paidFor(d.accountId,d.period));
 const excessFor=(d:DocumentRow)=>Math.max(0,paidFor(d.accountId,d.period)-Math.max(0,d.amount??0));
 function statusFor(d:DocumentRow){
@@ -80,7 +102,7 @@ function statusFor(d:DocumentRow){
 }
 const chosenDocument=(d:DocumentRow)=>{
  if(!d.active||!d.confirmed||d.accountId===null||!d.period||d.amount===null)return false;
- const group=documents.filter(x=>x.active&&x.accountId===d.accountId&&x.period===d.period);
+ const group=docsByKey.get(key(d.accountId,d.period))??[];
  return group.length===1||d.preferred;
 };
 const moneyInput=(n:number|null)=>n===null?'':(n/100).toFixed(2).replace('.',',');
@@ -89,16 +111,16 @@ function readMoney(id:string):number|null{
  if(!raw)return null;if(!/^-?\d{1,10}(?:\.\d{1,2})?$/.test(raw))throw new Error('Введите сумму в рублях, не более двух знаков после запятой.');
  const neg=raw.startsWith('-'),[whole,frac='']=raw.replace('-','').split('.');return (neg?-1:1)*(Number(whole)*100+Number(frac.padEnd(2,'0')));
 }
-const effectiveProvider=(d:DocumentRow)=>account(d.accountId)?.providerId??catalog.providers.find(v=>v.code===draft(d).provider)?.id??null;
+const effectiveProvider=(d:DocumentRow)=>account(d.accountId)?.providerId??providersByCode.get(draft(d).provider)?.id??null;
 function options(id:string,items:{id:number;name:string}[],all:string){
  const s=el<HTMLSelectElement>(id),old=s.value;s.replaceChildren(new Option(all,''));for(const x of items)s.add(new Option(x.name,String(x.id)));if([...s.options].some(o=>o.value===old))s.value=old;
 }
-const needsScan=(d:DocumentRow)=>d.recognition.status==='pending'||d.qr?.status==='pending'||(d.qr?.codes??[]).some(c=>c.format==='ST00012'&&!c.raw)||(!d.accountId&&!d.autoStatus);
+const needsScan=(d:DocumentRow)=>d.recognition.status==='pending'||d.qr?.status==='pending'||(d.qr?.codes??[]).some(c=>c.format==='ST00012'&&!c.raw&&!c.hasRaw)||(!d.accountId&&!d.autoStatus);
 function renderPaymentQR(d:DocumentRow,slot:HTMLElement){
  if(!chosenDocument(d)||!d.amount||d.amount<=0||qrWarnings(d).length)return;
  const st=statusFor(d);
  if(st.paid>0){slot.append(node('small',st.remaining?'QR скрыт: он содержит полную сумму, не остаток.':'QR скрыт: оплата уже отмечена.','muted'));return;}
- if((d.qr?.codes??[]).some(c=>c.format==='ST00012'&&!c.raw)){slot.append(node('small','Повторно распознайте PDF для показа QR.','muted'));return;}
+ if((d.qr?.codes??[]).some(c=>c.format==='ST00012'&&!c.raw&&!c.hasRaw)){slot.append(node('small','Повторно распознайте PDF для показа QR.','muted'));return;}
  slot.textContent='Готовим QR…';
  void getService()!.PaymentQRImage(d.id).then(raw=>{
   if(!slot.isConnected)return;slot.replaceChildren();
@@ -124,16 +146,17 @@ function renderOverview(){
  const docs=active.filter(d=>d.period===month);
  const unresolved=active.filter(d=>!d.period||(!d.accountId&&d.period===month));
  const rows=el('overview-rows');rows.replaceChildren();
- let total=0,known=0,missing=0,pending=0,paidTotal=0,remainingTotal=0,excessTotal=0;
- const accounts=catalog.accounts.filter(a=>matches(a.propertyId,a.providerId)&&(a.active&&prop(a.propertyId)?.active&&provider(a.providerId)?.active||docs.some(d=>d.accountId===a.id)));
+ let total=0,known=0,missing=0,pending=0,paidTotal=0,remainingTotal=0,excessTotal=0,unmatchedPaid=0;
+ const accounts=catalog.accounts.filter(a=>matches(a.propertyId,a.providerId)&&(a.active&&prop(a.propertyId)?.active&&provider(a.providerId)?.active||(docsByKey.get(key(a.id,month))?.length??0)>0||paidFor(a.id,month)>0));
  el('bill-filters').querySelector('summary')!.textContent=p||v?'Фильтры •':'Фильтры';
  for(const a of accounts.sort((x,y)=>x.providerId-y.providerId)){
-  const ds=docs.filter(d=>d.accountId===a.id);
+  const ds=docsByKey.get(key(a.id,month))??[];
   const chosen=ds.length===1?ds[0]:ds.find(d=>d.preferred);
   const valid=chosen?.confirmed&&chosen.amount!==null;
-  if(valid){total+=Math.max(0,chosen!.amount!);known++;paidTotal+=paidFor(a.id,month);remainingTotal+=remainingFor(chosen!);excessTotal+=excessFor(chosen!);}
+  if(valid){total+=Math.max(0,chosen!.amount!);known++;remainingTotal+=remainingFor(chosen!);excessTotal+=excessFor(chosen!);}
   else if(ds.length)pending++;else missing++;
   const due=valid?chosen!.amount!:0,paid=paidFor(a.id,month),left=valid?remainingFor(chosen!):0;
+  paidTotal+=paid;if(!valid)unmatchedPaid+=paid;
   const group=!valid?'review':due<=0?'zero':left?'overview':'paid';
   const r=node('article','','bill '+group),info=node('div','','bill-info'),buttons=node('div','','bill-actions'),qr=node('div','','payment-qr');
   info.append(node('strong',provider(a.providerId)?.name??'Поставщик'),node('div',prop(a.propertyId)?.name??'Объект'),node('small','ЛС '+a.number+(a.label?' · '+a.label:'')));
@@ -167,13 +190,13 @@ function renderOverview(){
  const globalUnknown=documents.filter(d=>d.active&&(!d.period||(!d.accountId&&d.period===month))).length;
  const incomplete=missing+pending+Math.max(unresolved.length,globalUnknown);
  el('overview-sum').textContent=known?billMoney(total):'—';
- el('overview-paid').textContent=known?billMoney(paidTotal):'—';
+ el('overview-paid').textContent=known||paidTotal>0?billMoney(paidTotal):'—';
  el('overview-remaining').textContent=known?billMoney(remainingTotal):'—';
  el('overview-remaining').classList.toggle('long-sum',billMoney(remainingTotal).length>9);
  const progress=el<HTMLProgressElement>('bill-progress');
  if(total>0){progress.hidden=false;progress.value=100*(total-remainingTotal)/total}
- setKitten(pending||globalUnknown?'review':remainingTotal?'mail':known&&!missing&&total>0?'paid':'sleep');
- el('overview-remaining-note').textContent=[incomplete?'Неполные данные':'',excessTotal?'Сверх сумм PDF '+fmt(excessTotal):''].filter(Boolean).join(' · ');
+ setKitten(pending||globalUnknown||missing&&paidTotal>0?'review':remainingTotal?'mail':known&&!missing&&total>0?'paid':'sleep');
+ el('overview-remaining-note').textContent=[incomplete?'Неполные данные':'',excessTotal?'Сверх сумм PDF '+fmt(excessTotal):'',unmatchedPaid?'Оплаты без подтверждённой суммы '+fmt(unmatchedPaid):''].filter(Boolean).join(' · ');
  el('overview-sum-note').textContent=(incomplete?'Неполная сумма · ':'')+'Подтверждённых ЛС: '+known;
  el('overview-missing').textContent=String(missing);
  el('document-total').textContent=String(docs.length);
@@ -195,13 +218,16 @@ function render(){
  options('document-provider',catalog.providers,'Все поставщики');
  el<HTMLButtonElement>('recognize-all').disabled=!ready||busy||!active.some(needsScan);
  el<HTMLButtonElement>('retry-drafts').disabled=!ready||busy||!active.some(d=>!d.confirmed);
- renderOverview();renderPayments();
+ if(!el('overview').hidden)renderOverview();
+ if(!el('payments').hidden)renderPayments();
+ if(el('documents').hidden)return;
  const rows=documents.filter(d=>(d.active||el<HTMLInputElement>('hidden-docs').checked)&&(!sel.value||String(d.propertyId)===sel.value)&&(!el<HTMLInputElement>('unlinked-only').checked||d.accountId===null)&&(!el<HTMLInputElement>('document-period').value||(d.period||draft(d).period)===el<HTMLInputElement>('document-period').value)&&(!el<HTMLSelectElement>('document-provider').value||String(effectiveProvider(d))===el<HTMLSelectElement>('document-provider').value));
  el('archive-count').textContent='Документов: '+active.length+' · Без ЛС: '+active.filter(d=>d.accountId===null).length;
- const list=el('document-list');list.replaceChildren();
+ const list=el('document-list');list.replaceChildren();pageBounds('archive',ready?rows.length:0);
  if(!ready){list.append(node('p','Архив недоступен.','list-empty'));return;}
  if(!rows.length){list.append(node('p','Нет документов по выбранным условиям.','list-empty'));return;}
- for(const d of rows){
+ const from=pageBounds('archive',rows.length);
+ for(const d of rows.slice(from,from+pageSize)){
   const r=node('div','','catalog-row doc-row'),info=node('div','','row-info'),buttons=node('div','','row-actions');
   info.append(node('div',d.originalName,'row-title'));
   const a=account(d.accountId),p=prop(d.propertyId),v=provider(a?.providerId??null);
@@ -222,10 +248,24 @@ function render(){
   r.append(info,buttons);list.append(r);
  }
 }
+function pageBounds(kind:'archive'|'payment',length:number){
+ let page=kind==='archive'?archivePage:paymentPage;
+ page=Math.min(page,Math.max(0,Math.ceil(length/pageSize)-1));
+ if(kind==='archive')archivePage=page;else paymentPage=page;
+ const bar=el(kind+'-pager');bar.hidden=length<=pageSize;
+ el(kind+'-page-label').textContent=length?String(page*pageSize+1)+'–'+Math.min((page+1)*pageSize,length)+' из '+length:'';
+ el<HTMLButtonElement>(kind+'-previous').disabled=page===0||busy;
+ el<HTMLButtonElement>(kind+'-next').disabled=(page+1)*pageSize>=length||busy;
+ return page*pageSize;
+}
+export async function showDocumentPage(){
+ if(dirty||!ready){await refreshDocuments();return;}
+ render();
+}
 export async function refreshDocuments(){
  const svc=getService?.(); if(!svc)return;
- const token=++refreshID;
- try{const [docs,cat,pay]=await Promise.all([svc.GetDocuments(),svc.GetCatalog(),svc.GetPayments()]);if(token!==refreshID)return;documents=docs;catalog=cat;payments=pay;ready=true;render();document.dispatchEvent(new Event("bills-changed"));}
+ const token=++refreshID,epoch=catalogEpoch;
+ try{const snapshot=await svc.GetBillingSnapshot();if(token!==refreshID)return;documents=snapshot.documents;catalog=snapshot.catalog;payments=snapshot.payments;reindex();dirty=epoch!==catalogEpoch;ready=true;render();document.dispatchEvent(new Event("bills-changed"));}
  catch(err){if(token!==refreshID)return;ready=false;render();throw err;}
 }
 function showReport(r:Report){
@@ -251,7 +291,7 @@ async function recognizeIDs(ids:number[],retry=false,selectPeriod=true){
   setKitten('review');reportStatus('Распознаём PDF '+(i+1)+' / '+ids.length+'…');
   let result:{text:string;meterText:string;status:string;codes:QRInput[]}={text:'',meterText:'',status:'error',codes:[]};
   try{result=await extractPDF(await getService()!.PreviewDocument(ids[i]),png=>getService()!.DecodeQRImage(png));}catch{/* manual fallback */}
-  try{const svc=getService()!;if(retry)await svc.RetryDraftQR(ids[i],result.text,result.status,result.codes);else await svc.RecognizeDocumentQR(ids[i],result.text,result.status,result.codes);if(result.meterText&&result.meterText!==result.text)await svc.RecognizeMeters(ids[i],result.meterText);}catch{failed++;}
+  try{const svc=getService()!;await svc.RecognizeDocumentBundle(ids[i],result.text,result.meterText||result.text,result.status,result.codes,retry);}catch{failed++;}
  }
  await refreshDocuments();await refreshCatalog();
  const months=[...new Set(documents.filter(d=>ids.includes(d.id)&&d.period).map(d=>d.period))];
@@ -265,7 +305,7 @@ async function recognizeBatch(ids:number[],retry=false){
  try{await recognizeIDs(ids,retry);}catch(err){reportStatus(message(err),'error');}finally{busy=false;render();}
 }
 export const documentsBusy=()=>busy;
-export function clearImportReport(){const p=el('import-report');p.replaceChildren();p.hidden=true;for(const id of ['document-period','payment-period-filter'])el<HTMLInputElement>(id).value='';for(const id of ['hidden-docs','unlinked-only','payment-show-void','show-archived'])el<HTMLInputElement>(id).checked=false;for(const id of ['document-filter','document-provider','overview-property','overview-provider','payment-property','payment-provider','account-filter'])el<HTMLSelectElement>(id).value='';current=undefined;paymentTarget=undefined;voidTarget=undefined;}
+export function clearImportReport(){archivePage=0;paymentPage=0;const p=el('import-report');p.replaceChildren();p.hidden=true;for(const id of ['document-period','payment-period-filter'])el<HTMLInputElement>(id).value='';for(const id of ['hidden-docs','unlinked-only','payment-show-void','show-archived'])el<HTMLInputElement>(id).checked=false;for(const id of ['document-filter','document-provider','overview-property','overview-provider','payment-property','payment-provider','account-filter'])el<HTMLSelectElement>(id).value='';current=undefined;paymentTarget=undefined;voidTarget=undefined;}
 function confirmDocAction(title:string,description:string,button:string):Promise<boolean>{
  el('doc-archive-title').textContent=title;el('doc-archive-message').textContent=description;el('doc-archive-confirm').textContent=button;
  const d=el<HTMLDialogElement>('doc-archive-dialog');d.returnValue='cancel';
@@ -301,7 +341,15 @@ function accountChoices(selected:number|null){
  }
  s.value=selected===null?'':String(selected);s.disabled=!p;
 }
-function openLink(d:DocumentRow){
+let linkRequest=0;
+async function openLink(d:DocumentRow){
+ const token=++linkRequest,revision=refreshID;
+ const visible=['overview','documents','payments'].find(id=>!el(id).hidden);
+ try{
+  const qr=await getService()!.GetDocumentQR(d.id);
+  if(token!==linkRequest||revision!==refreshID||(visible&&el(visible).hidden)||busy)return;
+  d={...d,qr};
+ }catch(err){if(token===linkRequest)reportStatus(message(err),'error');return;}
  current=d;
  const s=el<HTMLSelectElement>('link-property');s.replaceChildren(new Option('Без объекта',''));
  for(const p of catalog.properties.filter(p=>p.active||p.id===d.propertyId))s.add(new Option(p.name+(p.active?'':' (архив)'),String(p.id)));
@@ -351,10 +399,10 @@ function renderPayments(){
  options('payment-property',catalog.properties,'Все объекты');options('payment-provider',catalog.providers,'Все поставщики');
  const p=el<HTMLSelectElement>('payment-property').value,v=el<HTMLSelectElement>('payment-provider').value,period=el<HTMLInputElement>('payment-period-filter').value,showVoid=el<HTMLInputElement>('payment-show-void').checked;
  const rows=payments.filter(x=>{const a=account(x.accountId);return (showVoid||!x.voidedAt)&&(!p||String(a?.propertyId)===p)&&(!v||String(a?.providerId)===v)&&(!period||x.period===period);});
- const list=el('payments-list');list.replaceChildren();
+ const list=el('payments-list');list.replaceChildren();const from=pageBounds('payment',ready?rows.length:0);
  el('payments-count').textContent=ready?'Записей: '+rows.length+' · Учтено: '+fmt(rows.filter(x=>!x.voidedAt).reduce((n,x)=>n+x.amount,0)):'—';
  if(!ready||!rows.length){list.append(node('p',ready?'Нет платежей по выбранным условиям. Запишите совершённый платёж из обзора или квитанции.':'История недоступна.','list-empty'));return;}
- for(const x of rows){
+ for(const x of rows.slice(from,from+pageSize)){
   const a=account(x.accountId),r=node('div','','catalog-row doc-row'),info=node('div','','row-info'),buttons=node('div','','row-actions');
   info.append(node('div',fmt(x.amount)+' · '+x.paidOn,'row-title'),node('div',(prop(a?.propertyId??null)?.name??'Объект')+' · '+(provider(a?.providerId??null)?.name??'Поставщик')+' · ЛС '+(a?.number??'—')+' · '+x.period,'muted row-detail'));
   info.append(node('div',x.voidedAt?'Отменена: '+x.voidReason:'Отмечено пользователем · не подтверждено поставщиком',x.voidedAt?'qr-warning':'payment-state'));
@@ -362,7 +410,7 @@ function renderPayments(){
   if(x.note)info.append(node('div',x.note,'muted row-detail'));
   if(x.receiptName){info.append(node('div','Чек: '+x.receiptName,'muted row-detail'));buttons.append(action('Просмотр чека',()=>void openReceipt(x)),action('Сохранить чек',()=>void exportReceipt(x.id)));}
   else if(!x.voidedAt&&getDesktop()){buttons.append(action('Прикрепить чек',()=>void attachReceipt(x.id)));}
-  const d=documents.find(d=>d.id===x.documentId);if(d)buttons.append(action('PDF',()=>void openPreview(d)));
+  const d=docsByID.get(x.documentId);if(d)buttons.append(action('PDF',()=>void openPreview(d)));
   if(!x.voidedAt)buttons.append(action('Отменить запись',()=>openVoid(x)));
   r.append(info,buttons);list.append(r);
  }
@@ -478,17 +526,20 @@ async function renderPage(token=generation){
 }
 export async function initDocuments(svc:typeof getService,desktop:typeof getDesktop,report:typeof reportStatus){
  getService=svc;getDesktop=desktop;reportStatus=report;
+ document.addEventListener('catalog-changed',()=>{catalogEpoch++;dirty=true;});
+ for(const kind of ['archive','payment'] as const)for(const [direction,delta] of [['previous',-1],['next',1]] as const)el(kind+'-'+direction).addEventListener('click',()=>{if(kind==='archive')archivePage+=delta;else paymentPage+=delta;render();});
+
  window.addEventListener('dragover',e=>e.preventDefault());window.addEventListener('drop',e=>e.preventDefault());
  el('large-qr-close').addEventListener('click',()=>el<HTMLDialogElement>('qr-dialog').close());
  el('qr-dialog').addEventListener('close',()=>el<HTMLImageElement>('large-qr').removeAttribute('src'));
  el('import-files').addEventListener('click',()=>void runImport(()=>getDesktop()!.ChoosePDFs()));
  el('import-folder').addEventListener('click',()=>void runImport(()=>getDesktop()!.ChooseFolder()));
- for(const id of ['document-filter','document-provider','document-period','overview-property','overview-provider','unlinked-only','hidden-docs'])el(id).addEventListener('change',render);
+ for(const id of ['document-filter','document-provider','document-period','overview-property','overview-provider','unlinked-only','hidden-docs'])el(id).addEventListener('change',()=>{archivePage=0;render();});
  el('doc-archive-cancel').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('cancel'));
  el('doc-archive-confirm').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('ok'));
  el('retry-drafts').addEventListener('click',()=>void retryDrafts());
  el('recognize-all').addEventListener('click',()=>void recognizeBatch(documents.filter(d=>d.active&&needsScan(d)).map(d=>d.id)));
- el('period').addEventListener('change',()=>renderOverview());
+ el('period').addEventListener('change',()=>{if(!el('overview').hidden)renderOverview();});
  for(const id of ['link-property','link-account','link-period','review-amount','review-accrued'])el(id).addEventListener('input',()=>{el<HTMLInputElement>('review-confirm').checked=false;el<HTMLInputElement>('review-preferred').checked=false;});
  el('review-confirm').addEventListener('change',()=>{if(!el<HTMLInputElement>('review-confirm').checked)el<HTMLInputElement>('review-preferred').checked=false;});
  el('link-property').addEventListener('change',()=>accountChoices(null));
@@ -496,7 +547,7 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
  el('link-cancel').addEventListener('click',()=>{if(!busy)linkDialog.close();});
  linkDialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  el('pdf-review').addEventListener('click',()=>{if(current&&!busy){const d=current;pdfDialog.close();openLink(d);}});
- for(const id of ['payment-property','payment-provider','payment-period-filter','payment-show-void'])el(id).addEventListener('change',renderPayments);
+ for(const id of ['payment-property','payment-provider','payment-period-filter','payment-show-void'])el(id).addEventListener('change',()=>{paymentPage=0;renderPayments();});
  el('payment-amount').addEventListener('input',()=>{el<HTMLInputElement>('payment-excess').checked=false;updateExcess();});
  for(const id of ['payment-amount','payment-date','payment-reference'])el(id).addEventListener('input',()=>{el<HTMLInputElement>('payment-duplicate').checked=false;el('payment-duplicate-label').hidden=true;el<HTMLInputElement>('payment-actual').checked=false;});
  el('payment-form').addEventListener('submit',e=>void savePayment(e));
@@ -513,7 +564,7 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
  el('pdf-export').addEventListener('click',async()=>{if(previewBusy)return;if(receiptPreview!==null){await exportReceipt(receiptPreview);return;}if(!current)return;try{if(await getDesktop()!.ExportPDF(current.id))reportStatus('Оригинал сохранён.','success');}catch(err){el('pdf-status').textContent=message(err);el('pdf-status').hidden=false;}});
  await refreshDocuments();
 }
-export function refreshOverview(){if(ready)renderOverview();}
+export function refreshOverview(){if(ready&&!el("overview").hidden)renderOverview();}
 export function importDropped(paths:string[]){if(paths.length)void runImport(()=>getService()!.ImportPaths(paths));}
 
 

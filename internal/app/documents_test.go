@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"github.com/Lerrmar/Home_Bills/internal/domain"
+	"github.com/Lerrmar/Home_Bills/internal/paymentqr"
 	"github.com/Lerrmar/Home_Bills/internal/storage"
 	"os"
 	"path/filepath"
@@ -46,5 +48,18 @@ func TestImportBatchAndPreview(t *testing.T) {
 	}
 	if _, err = New(nil).ImportPaths(nil); err == nil {
 		t.Fatal("missing DB")
+	}
+}
+
+func TestRenderPaymentQRRejectsConflictingRaw(t *testing.T) {
+	raw := "ST00012|Name=Resident ID|PersAcc=00001|PaymPeriod=012025|Sum=10000|PersonalAcc=00000000000000000000|BIC=000000000|PayeeINN=0000000000"
+	q := paymentqr.Parse(domain.QRInput{Page: 1, Text: raw})
+	d := domain.Document{Amount: q.Amount, Period: "2025-01", QR: domain.QRAnalysis{Status: "found", Codes: []domain.PaymentQR{q}}}
+	if result, err := renderPaymentQR(d, "00001", "residentid"); err != nil || result == "" {
+		t.Fatal("valid QR", err)
+	}
+	d.QR.Codes[0].Raw = raw + "|Sum=99"
+	if result, err := renderPaymentQR(d, "00001", "residentid"); err != nil || result != "" {
+		t.Fatal("conflicting raw", err)
 	}
 }

@@ -368,3 +368,81 @@ func TestQRMigrationAndRecognitionPreserveConfirmed(t *testing.T) {
 		t.Fatal("original changed", err)
 	}
 }
+
+func TestConfirmedAccountIdentityImmutable(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	p, e := s.SaveProperty(ctx, domain.Property{Name: "Synthetic", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := s.SaveAccount(ctx, domain.Account{PropertyID: p, ProviderID: 1, Number: "000001", Namespace: "A", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	id, _, e := s.ImportDocument(ctx, "test.pdf", demoPDF("identity"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	amount := int64(10000)
+	if e = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p, AccountID: &a, Period: "2026-01", Amount: &amount, Confirmed: true}); e != nil {
+		t.Fatal(e)
+	}
+	base := domain.Account{ID: a, PropertyID: p, ProviderID: 1, Number: "000001", Namespace: "A", Active: true}
+	for _, change := range []func(*domain.Account){func(a *domain.Account) { a.Number = "000002" }, func(a *domain.Account) { a.ProviderID = 2 }, func(a *domain.Account) { a.Namespace = "B" }} {
+		edit := base
+		change(&edit)
+		if _, e = s.SaveAccount(ctx, edit); !errors.Is(e, domain.ErrAccountHasDocuments) {
+			t.Fatal("identity edit accepted", e)
+		}
+	}
+	if e = s.SetDocumentActive(ctx, id, false); e != nil {
+		t.Fatal(e)
+	}
+	edit := base
+	edit.Number = "000009"
+	if _, e = s.SaveAccount(ctx, edit); !errors.Is(e, domain.ErrAccountHasDocuments) {
+		t.Fatal("hidden document did not protect identity", e)
+	}
+	base.Label = "New label"
+	if _, e = s.SaveAccount(ctx, base); e != nil {
+		t.Fatal(e)
+	}
+	c, e := s.Catalog(ctx)
+	if e != nil || c.Accounts[0].Number != "000001" || c.Accounts[0].Label != "New label" {
+		t.Fatal(c, e)
+	}
+}
+
+func TestBillingSnapshotKeepsQRDetailsOnDemand(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	id, _, e := s.ImportDocument(ctx, "demo.pdf", demoPDF("summary"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := domain.QRAnalysis{Status: "found", Codes: []domain.PaymentQR{{Format: "url", Page: 1, Raw: "https://example.invalid/synthetic", Fields: map[string]string{"test": "data"}}}}
+	if e = s.SaveRecognitionQR(ctx, id, domain.Recognition{Status: "unknown"}, q); e != nil {
+		t.Fatal(e)
+	}
+	snap, e := s.BillingSnapshot(ctx)
+	if e != nil || len(snap.Documents) != 1 {
+		t.Fatal(snap, e)
+	}
+	c := snap.Documents[0].QR.Codes[0]
+	if c.Raw != "" || !c.HasRaw || len(c.Fields) != 0 {
+		t.Fatal(c)
+	}
+	full, e := s.DocumentQR(ctx, id)
+	if e != nil || full.Codes[0].Raw != q.Codes[0].Raw || full.Codes[0].Fields["test"] != "data" {
+		t.Fatal(full, e)
+	}
+}

@@ -1,7 +1,7 @@
 import {initMeters,refreshMeters,metersBusy,type MeterService} from "./meters.js";
 import {initAnalytics,refreshAnalytics,analyticsBusy,type AnalyticsService} from "./analytics.js";
 import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService} from "./notifications.js";
-import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService,type BackgroundSettings} from "./documents.js";
+import {initDocuments,refreshDocuments,showDocumentPage,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService,type BackgroundSettings} from "./documents.js";
 import {initCatalog, refreshCatalog, catalogBusy} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
@@ -40,7 +40,7 @@ function switchPage(page: string) {
  if(page==='analytics')void refreshAnalytics();
  if(page==='notifications')void refreshNotifications();
  if(page==='catalog')void refreshCatalog().catch(()=>report('Не удалось обновить справочник','error'));
- if(page==='documents'||page==='overview'||page==='payments')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
+ if(page==='documents'||page==='overview'||page==='payments')void showDocumentPage().catch(()=>report('Не удалось обновить архив','error'));
  el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'meters' ? 'Счётчики' : page === 'analytics' ? 'Статистика' : page === 'notifications' ? 'Уведомления' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
   const active = button.dataset.page === page; button.classList.toggle('active',active);

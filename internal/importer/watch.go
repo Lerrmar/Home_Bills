@@ -41,6 +41,11 @@ func sameFile(a, b os.FileInfo) bool {
 // Keep the read handle open until the bytes, metadata and structural preflight
 // have all been verified. On Windows this handle denies concurrent write/delete.
 func readStable(ctx context.Context, path string, expected os.FileInfo) ([]byte, error) {
+	return readStableValidated(ctx, path, expected, CheckPDF)
+}
+
+// The same handle and ancestor checks apply to invoices and receipts.
+func readStableValidated(ctx context.Context, path string, expected os.FileInfo, validate func([]byte) error) ([]byte, error) {
 	if WatchDirectory(filepath.Dir(path)) != nil || !plainPath(path) {
 		return nil, ErrRead
 	}
@@ -68,13 +73,13 @@ func readStable(ctx context.Context, path string, expected os.FileInfo) ([]byte,
 		return nil, ErrChanging
 	}
 	current, e := os.Lstat(path)
-	if e != nil || !sameFile(before, current) || !plainPath(path) {
+	if e != nil || !sameFile(before, current) || !plainPath(path) || WatchDirectory(filepath.Dir(path)) != nil {
 		return nil, ErrChanging
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if e = CheckPDF(data); e != nil {
+	if e = validate(data); e != nil {
 		return nil, e
 	}
 	return data, nil

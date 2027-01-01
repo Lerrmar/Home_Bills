@@ -7,7 +7,6 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,25 +51,14 @@ func ReadReceipt(ctx context.Context, path string) ([]byte, string, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > domain.MaxPDFBytes {
 		return nil, "", ErrRead
 	}
-	f, err := os.Open(path)
+	var mime string
+	data, err := readStableValidated(ctx, path, info, func(data []byte) error {
+		var e error
+		mime, e = CheckReceipt(path, data)
+		return e
+	})
 	if err != nil {
-		return nil, "", ErrRead
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, "", ErrRead
-	}
-	if err = ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, domain.MaxPDFBytes+1))
-	if err != nil {
-		return nil, "", ErrRead
-	}
-	if err = ctx.Err(); err != nil {
-		return nil, "", err
-	}
-	mime, err := CheckReceipt(path, data)
-	return data, mime, err
+	return data, mime, nil
 }

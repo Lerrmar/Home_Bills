@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/paymentqr"
+	"github.com/Lerrmar/Home_Bills/internal/recognition"
 	"path/filepath"
 	"testing"
 )
@@ -194,5 +195,48 @@ func TestRetryOldDraftWithManualProperty(t *testing.T) {
 	docs, _ = s.Documents(ctx)
 	if docs[0].Period != "2025-01" || !docs[0].Confirmed {
 		t.Fatal("confirmed overwritten")
+	}
+}
+
+func TestRecognizeBundleRollback(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, _, err := s.ImportDocument(ctx, "fixture.pdf", demoPDF("atomic bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveMeters(ctx, id, []recognition.MeterReading{{Resource: "fixture", Previous: "1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("CREATE TRIGGER reject_meter BEFORE UPDATE ON meter_documents BEGIN SELECT RAISE(ABORT,'test'); END"); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.Recognition{Status: "unknown"}
+	q := domain.QRAnalysis{Status: "not_found"}
+	newer := []recognition.MeterReading{{Resource: "fixture", Previous: "2"}}
+	if err = s.RecognizeBundle(ctx, id, r, q, "", false, newer, true); err == nil {
+		t.Fatal("expected failure")
+	}
+	docs, err := s.Documents(ctx)
+	if err != nil || len(docs) != 1 || docs[0].Recognition.Status != "pending" {
+		t.Fatal("recognition changed", err)
+	}
+	meters, err := s.MeterDocuments(ctx)
+	if err != nil || len(meters) != 1 || len(meters[0].Readings) != 1 || meters[0].Readings[0].Previous != "1" {
+		t.Fatal("readings changed", err)
+	}
+	if _, err = s.db.Exec("DROP TRIGGER reject_meter"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecognizeBundle(ctx, id, r, q, "", false, newer, true); err != nil {
+		t.Fatal(err)
+	}
+	meters, err = s.MeterDocuments(ctx)
+	if err != nil || len(meters) != 1 || len(meters[0].Readings) != 1 || meters[0].Readings[0].Previous != "2" {
+		t.Fatal("readings not committed", err)
 	}
 }

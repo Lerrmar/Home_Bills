@@ -13,7 +13,10 @@ import (
 )
 
 func (s *Store) Payments(ctx context.Context) ([]domain.Payment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id,p.document_id,p.account_id,p.period,p.amount,p.paid_on,p.reference,p.note,p.created_at,p.voided_at,p.void_reason,coalesce(r.original_name,''),coalesce(r.size,0) FROM payments p LEFT JOIN payment_receipts r ON r.payment_id=p.id ORDER BY p.paid_on DESC,p.id DESC`)
+	return readPayments(ctx, s.db)
+}
+func readPayments(ctx context.Context, q queryer) ([]domain.Payment, error) {
+	rows, err := q.QueryContext(ctx, `SELECT p.id,p.document_id,p.account_id,p.period,p.amount,p.paid_on,p.reference,p.note,p.created_at,p.voided_at,p.void_reason,coalesce(r.original_name,''),coalesce(r.size,0) FROM payments p LEFT JOIN payment_receipts r ON r.payment_id=p.id ORDER BY p.paid_on DESC,p.id DESC`)
 	if err != nil {
 		return nil, err
 	}

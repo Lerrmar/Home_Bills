@@ -154,7 +154,7 @@ async function persist(kind:Kind,entry:Entry){
 }
 export async function refreshCatalog(){
  const svc=bridge();if(!svc)throw new Error('Локальное приложение недоступно');
- data=await svc.GetCatalog();render();document.dispatchEvent(new Event("bills-changed"));
+ data=await svc.GetCatalog();render();document.dispatchEvent(new Event("catalog-changed"));document.dispatchEvent(new Event("bills-changed"));
 }
 function confirmArchive(message:string):Promise<boolean>{
  const d=el<HTMLDialogElement>('archive-dialog');

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Lerrmar/Home_Bills/internal/app"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
 	"github.com/Lerrmar/Home_Bills/internal/storage"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -148,7 +149,7 @@ func (d *Desktop) startBackground(ctx context.Context) {
 				return
 			case <-timer.C:
 				wruntime.EventsEmit(ctx, "homebills:background-tick")
-				d.backgroundTick()
+				d.backgroundTick(work)
 			}
 		}
 	}()
@@ -167,7 +168,7 @@ func (d *Desktop) shutdown(ctx context.Context) {
 	stopTray()
 	d.background.wg.Wait()
 }
-func (d *Desktop) backgroundTick() {
+func (d *Desktop) backgroundTick(work context.Context) {
 	p, e := d.GetBackgroundSettings()
 	if e != nil {
 		return
@@ -176,7 +177,7 @@ func (d *Desktop) backgroundTick() {
 		d.alertNew()
 	}
 	if p.Backup {
-		d.dailyBackup()
+		d.dailyBackup(work)
 	}
 }
 func (d *Desktop) alertNew() {
@@ -219,7 +220,7 @@ func (d *Desktop) alertNew() {
 	data, _ := json.Marshal(next)
 	_ = k.SetStringValue("Alerted", string(data))
 }
-func (d *Desktop) dailyBackup() {
+func (d *Desktop) dailyBackup(work context.Context) {
 	d.background.mu.Lock()
 	k, e := registryConfig()
 	if e != nil {
@@ -271,7 +272,7 @@ func (d *Desktop) dailyBackup() {
 		}
 	}
 	if e == nil {
-		e = d.svc.Backup(filepath.Join(folder, "auto-"+time.Now().Format("20060102-150405.000000000")+storage.BackupExtension))
+		e = app.BackupContext(work, d.svc, filepath.Join(folder, "auto-"+time.Now().Format("20060102-150405.000000000")+storage.BackupExtension))
 	}
 	d.background.mu.Lock()
 	defer d.background.mu.Unlock()

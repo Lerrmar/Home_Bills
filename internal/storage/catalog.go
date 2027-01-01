@@ -18,6 +18,15 @@ func (s *Store) Catalog(ctx context.Context) (domain.Catalog, error) {
 		return c, err
 	}
 	defer tx.Rollback()
+	c, err = readCatalog(ctx, tx)
+	if err != nil {
+		return c, err
+	}
+	return c, tx.Commit()
+}
+func readCatalog(ctx context.Context, tx *sql.Tx) (domain.Catalog, error) {
+	c := domain.Catalog{Properties: []domain.Property{}, Providers: []domain.Provider{}, Accounts: []domain.Account{}}
+	var err error
 	if err = readRows(ctx, tx, "SELECT id,name,address,area,active,merged_into FROM properties ORDER BY name,id", func(r *sql.Rows) error {
 		var p domain.Property
 		if e := r.Scan(&p.ID, &p.Name, &p.Address, &p.Area, &p.Active, &p.MergedInto); e != nil {
@@ -64,7 +73,7 @@ func (s *Store) Catalog(ctx context.Context) (domain.Catalog, error) {
 	}); err != nil {
 		return c, err
 	}
-	return c, tx.Commit()
+	return c, nil
 }
 
 func readRows(ctx context.Context, tx *sql.Tx, q string, scan func(*sql.Rows) error) error {
@@ -177,7 +186,7 @@ func (s *Store) SaveAccount(ctx context.Context, a domain.Account) (int64, error
 		if count > 0 {
 			return 0, domain.ErrAccountHasPayments
 		}
-		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM documents d JOIN accounts old ON old.id=d.account_id WHERE old.id=? AND old.property_id<>?", a.ID, a.PropertyID).Scan(&count); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM documents d JOIN accounts old ON old.id=d.account_id WHERE old.id=? AND (old.property_id<>? OR (d.confirmed=1 AND (old.provider_id<>? OR old.external_account_number<>? OR old.namespace<>?)))", a.ID, a.PropertyID, a.ProviderID, a.Number, a.Namespace).Scan(&count); err != nil {
 			return 0, err
 		}
 		if count > 0 {

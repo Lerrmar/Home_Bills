@@ -6,7 +6,7 @@ const MaxPDFBytes = 25 * 1024 * 1024
 const MaxImportFiles = 200
 
 var ErrDocumentLink = errors.New("Выберите действующий объект и лицевой счёт, принадлежащий ему")
-var ErrAccountHasDocuments = errors.New("Сначала перепривяжите документы этого счёта, прежде чем менять объект")
+var ErrAccountHasDocuments = errors.New("Сначала перепроверьте и перепривяжите документы: нельзя менять объект или реквизиты счёта с подтверждёнными квитанциями")
 
 type Document struct {
 	ID                 int64       `json:"id"`
@@ -83,4 +83,11 @@ func (r *ImportReport) Add(i ImportItem) {
 	default:
 		r.Failed++
 	}
+}
+
+// BillingSnapshot is a consistent list projection for the UI.
+type BillingSnapshot struct {
+	Documents []Document `json:"documents"`
+	Catalog   Catalog    `json:"catalog"`
+	Payments  []Payment  `json:"payments"`
 }

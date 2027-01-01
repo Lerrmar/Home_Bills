@@ -143,3 +143,47 @@ func TestBackupRestorePreservesHistory(t *testing.T) {
 		t.Fatal("future schema accepted")
 	}
 }
+
+func TestRestoreRejectsInvalidQRWithoutReplacingCurrentDatabase(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	pdf := demoPDF("qr validation")
+	id, _, e := s.ImportDocument(ctx, "test.pdf", pdf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(t.TempDir(), "copy.homebills")
+	if e = s.Backup(ctx, path); e != nil {
+		t.Fatal(e)
+	}
+	for _, raw := range []string{`{"status":"found","codes":null,"warnings":[]}`, `{"status":"invented","codes":[],"warnings":[]}`, `{"status":"found","codes":[{"format":"ST00012","page":99}],"warnings":[]}`} {
+		db, e := sql.Open("sqlite", path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = db.Exec("UPDATE documents SET qr_json=?", raw)
+		db.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = s.Restore(ctx, path); e == nil {
+			t.Fatal("invalid QR accepted", raw)
+		}
+		got, e := s.DocumentBytes(ctx, id)
+		if e != nil || !bytes.Equal(got, pdf) {
+			t.Fatal("original lost", e)
+		}
+	}
+	// Already-present corrupt QR remains readable and must not yield payment data.
+	if _, e = s.db.Exec("UPDATE documents SET qr_json=?", `{"status":"found","codes":null}`); e != nil {
+		t.Fatal(e)
+	}
+	docs, e := s.Documents(ctx)
+	if e != nil || len(docs) != 1 || docs[0].QR.Status != "error" || docs[0].QR.Codes == nil || len(docs[0].QR.Warnings) == 0 {
+		t.Fatal(docs, e)
+	}
+}

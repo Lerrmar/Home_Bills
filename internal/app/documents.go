@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
@@ -23,6 +24,39 @@ func (s *Service) GetDocuments() ([]domain.Document, error) {
 		return nil, errors.New("Не удалось прочитать архив")
 	}
 	return d, nil
+}
+
+// The list contains only QR comparison metadata. Details are read on demand.
+func (s *Service) GetDocumentSummaries() ([]domain.Document, error) {
+	if r, ok := s.repo.(interface {
+		DocumentSummaries(context.Context) ([]domain.Document, error)
+	}); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return r.DocumentSummaries(ctx)
+	}
+	return s.GetDocuments()
+}
+func (s *Service) GetDocumentQR(id int64) (domain.QRAnalysis, error) {
+	if r, ok := s.repo.(interface {
+		DocumentQR(context.Context, int64) (domain.QRAnalysis, error)
+	}); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return r.DocumentQR(ctx, id)
+	}
+	return domain.QRAnalysis{}, errors.New("QR недоступен")
+}
+
+func (s *Service) GetBillingSnapshot() (domain.BillingSnapshot, error) {
+	if r, ok := s.repo.(interface {
+		BillingSnapshot(context.Context) (domain.BillingSnapshot, error)
+	}); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return r.BillingSnapshot(ctx)
+	}
+	return domain.BillingSnapshot{}, errors.New("Архив недоступен")
 }
 
 // ImportPaths is the shared ingestion path for native file/folder dialogs and drag & drop.
@@ -139,12 +173,15 @@ func (s *Service) DecodeQRImage(encoded string) ([]string, error) {
 	return r, nil
 }
 func (s *Service) RecognizeDocumentQR(id int64, text, status string, codes []domain.QRInput) error {
-	return s.recognizeQR(id, text, status, codes, false)
+	return s.recognizeQR(id, text, text, status, codes, false)
 }
 func (s *Service) RetryDraftQR(id int64, text, status string, codes []domain.QRInput) error {
-	return s.recognizeQR(id, text, status, codes, true)
+	return s.recognizeQR(id, text, text, status, codes, true)
 }
-func (s *Service) recognizeQR(id int64, text, status string, codes []domain.QRInput, retry bool) error {
+func (s *Service) RecognizeDocumentBundle(id int64, text, meterText, status string, codes []domain.QRInput, retry bool) error {
+	return s.recognizeQR(id, text, meterText, status, codes, retry)
+}
+func (s *Service) recognizeQR(id int64, text, meterText, status string, codes []domain.QRInput, retry bool) error {
 	if s.repo == nil {
 		return errors.New("Локальная база недоступна")
 	}
@@ -164,6 +201,18 @@ func (s *Service) recognizeQR(id int64, text, status string, codes []domain.QRIn
 			address = domain.CleanAddress(c.Fields["payeraddress"])
 		}
 	}
+	// Do not overwrite previously extracted meter data when extraction failed.
+	if len(meterText) > 800000 {
+		return errors.New("Слишком большой текст показаний")
+	}
+	if repo, ok := s.repo.(interface {
+		RecognizeBundle(context.Context, int64, domain.Recognition, domain.QRAnalysis, string, bool, []recognition.MeterReading, bool) error
+	}); ok {
+		if e := repo.RecognizeBundle(ctx, id, r, q, address, retry, recognition.ParseMeters(meterText), meterText != ""); e != nil {
+			return errors.New("Не удалось сохранить результаты распознавания")
+		}
+		return nil
+	}
 	route := s.repo.RecognizeAndRoute
 	if retry {
 		route = s.repo.RetryDraftRouting
@@ -171,9 +220,9 @@ func (s *Service) recognizeQR(id int64, text, status string, codes []domain.QRIn
 	if err := route(ctx, id, r, q, address); err != nil {
 		return errors.New("Не удалось сохранить результаты распознавания")
 	}
-	if text != "" {
+	if meterText != "" {
 		if r, ok := s.repo.(meterRepo); ok {
-			if e := r.SaveMeters(ctx, id, recognition.ParseMeters(text)); e != nil {
+			if e := r.SaveMeters(ctx, id, recognition.ParseMeters(meterText)); e != nil {
 				return errors.New("Квитанция распознана, но не удалось сохранить показания")
 			}
 		}
@@ -272,6 +321,11 @@ func renderPaymentQR(d domain.Document, number, code string) (string, error) {
 		}
 	}
 	if count != 1 || q.Raw == "" || len(q.Issues) > 0 || q.Provider != code || q.Account != number || q.Period != d.Period || q.Amount == nil || *q.Amount != *d.Amount || q.Fields["personalacc"] == "" || q.Fields["bic"] == "" || q.Fields["payeeinn"] == "" {
+		return "", nil
+	}
+	// Never render a raw payload that contradicts its stored parsed fields.
+	parsed := paymentqr.Parse(domain.QRInput{Page: q.Page, Text: q.Raw})
+	if parsed.Format != q.Format || len(parsed.Issues) != 0 || parsed.Provider != q.Provider || parsed.Account != q.Account || parsed.Period != q.Period || parsed.Amount == nil || *parsed.Amount != *q.Amount || !maps.Equal(parsed.Fields, q.Fields) {
 		return "", nil
 	}
 	result, e := paymentqr.Render(q.Raw)

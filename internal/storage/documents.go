@@ -74,8 +74,16 @@ func (s *Store) importDocument(ctx context.Context, name string, data []byte, wa
 	return id, false, tx.Commit()
 }
 func (s *Store) Documents(ctx context.Context) ([]domain.Document, error) {
+	return readDocuments(ctx, s.db, false)
+}
+
+// DocumentSummaries excludes raw QR payloads and bank fields from the list.
+func (s *Store) DocumentSummaries(ctx context.Context) ([]domain.Document, error) {
+	return readDocuments(ctx, s.db, true)
+}
+func readDocuments(ctx context.Context, q queryer, compact bool) ([]domain.Document, error) {
 	out := []domain.Document{}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.id,d.sha256,d.original_name,d.size,d.imported_at,d.source,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.active,d.recognition_status,d.detected_provider,d.detected_account,d.detected_period,d.detected_amount,d.detected_accrued,d.amount,d.accrued,d.confirmed,d.preferred,d.qr_json,d.confirmation_source,d.auto_status,d.detected_address FROM documents d LEFT JOIN accounts a ON a.id=d.account_id ORDER BY d.id DESC`)
+	rows, err := q.QueryContext(ctx, `SELECT d.id,d.sha256,d.original_name,d.size,d.imported_at,d.source,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.active,d.recognition_status,d.detected_provider,d.detected_account,d.detected_period,d.detected_amount,d.detected_accrued,d.amount,d.accrued,d.confirmed,d.preferred,d.qr_json,d.confirmation_source,d.auto_status,d.detected_address FROM documents d LEFT JOIN accounts a ON a.id=d.account_id ORDER BY d.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -86,10 +94,17 @@ func (s *Store) Documents(ctx context.Context) ([]domain.Document, error) {
 		if err = rows.Scan(&d.ID, &d.SHA256, &d.OriginalName, &d.Size, &d.ImportedAt, &d.Source, &d.PropertyID, &d.AccountID, &d.Period, &d.Active, &d.Recognition.Status, &d.Recognition.Provider, &d.Recognition.Account, &d.Recognition.Period, &d.Recognition.Amount, &d.Recognition.Accrued, &d.Amount, &d.Accrued, &d.Confirmed, &d.Preferred, &qrJSON, &d.ConfirmationSource, &d.AutoStatus, &d.DetectedAddress); err != nil {
 			return nil, err
 		}
-		if err = json.Unmarshal([]byte(qrJSON), &d.QR); err != nil {
-			return nil, err
+		d.QR = safeQR(qrJSON)
+		if compact {
+			for i := range d.QR.Codes {
+				c := &d.QR.Codes[i]
+				c.HasRaw = c.Raw != ""
+				c.Raw = ""
+				c.Fields = nil
+				c.Issues = nil
+			}
 		}
-		if d.QR.Status == "pending" {
+		if d.QR.Status == "pending" || d.QR.Suggestion.Status == "" {
 			d.QR.Suggestion = d.Recognition
 		}
 		out = append(out, d)
@@ -224,8 +239,41 @@ func (s *Store) PaymentCandidate(ctx context.Context, id int64) (domain.Document
 	if e != nil {
 		return d, "", "", e
 	}
-	if e = json.Unmarshal([]byte(raw), &d.QR); e != nil {
-		return d, "", "", e
-	}
+	d.QR = safeQR(raw)
 	return d, number, code, nil
+}
+
+// Invalid legacy data is displayed as requiring re-recognition, never as a usable payment QR.
+func safeQR(raw string) domain.QRAnalysis {
+	var q domain.QRAnalysis
+	if len(raw) > 2<<20 || json.Unmarshal([]byte(raw), &q) != nil || q.NormalizeQR() != nil {
+		return domain.QRAnalysis{Status: "error", Codes: []domain.PaymentQR{}, Warnings: []string{"Некорректные данные QR — повторно распознайте оригинальный PDF"}}
+	}
+	return q
+}
+func (s *Store) DocumentQR(ctx context.Context, id int64) (domain.QRAnalysis, error) {
+	var raw string
+	if e := s.db.QueryRowContext(ctx, "SELECT qr_json FROM documents WHERE id=?", id).Scan(&raw); e != nil {
+		return domain.QRAnalysis{}, e
+	}
+	return safeQR(raw), nil
+}
+
+func (s *Store) BillingSnapshot(ctx context.Context) (domain.BillingSnapshot, error) {
+	var b domain.BillingSnapshot
+	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return b, e
+	}
+	defer tx.Rollback()
+	if b.Documents, e = readDocuments(ctx, tx, true); e != nil {
+		return b, e
+	}
+	if b.Catalog, e = readCatalog(ctx, tx); e != nil {
+		return b, e
+	}
+	if b.Payments, e = readPayments(ctx, tx); e != nil {
+		return b, e
+	}
+	return b, tx.Commit()
 }

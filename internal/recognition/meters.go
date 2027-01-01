@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // MeterReading carries only literal fields from a known individual meter table.
@@ -45,6 +46,15 @@ func meterDate(s string) string {
 	return t.Format("2006-01-02")
 }
 
+func hasMeterWord(s, word string) bool {
+	for _, field := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if field == word {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseMeters deliberately refuses generic numbers, common-house meters and
 // ambiguous tables. RTK and EPD previous values must never become current.
 func ParseMeters(text string) []MeterReading {
@@ -54,13 +64,29 @@ func ParseMeters(text string) []MeterReading {
 	}
 	sections := strings.Split(strings.ReplaceAll(text, "\u00a0", " "), "\n")
 	electric, heat, water := false, false, false
+	common := false
 	waterKind := ""
 	pendingMeter, pendingKind := "", ""
 	var pendingReading MeterReading
 	seen := map[string]bool{}
 	for _, raw := range sections {
 		line := strings.Join(strings.Fields(raw), " ")
-		lower := strings.ToLower(line)
+		lower := strings.ReplaceAll(strings.ToLower(line), "ё", "е")
+		// A common-house heading invalidates every pending table. Generic
+		// column headers cannot re-enable an individual meter parser.
+		if strings.Contains(lower, "общедомов") || hasMeterWord(lower, "одпу") || strings.Contains(lower, "коллективн") {
+			common = true
+			electric, heat, water = false, false, false
+			waterKind, pendingMeter, pendingKind = "", "", ""
+			pendingReading = MeterReading{}
+			continue
+		}
+		if strings.Contains(lower, "индивидуальн") || hasMeterWord(lower, "ипу") {
+			common = false
+		}
+		if common {
+			continue
+		}
 		if strings.Contains(lower, "информация об индивидуальном приборе учета") && strings.Contains(lower, "электрической энергии") {
 			electric = true
 			continue

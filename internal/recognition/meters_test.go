@@ -24,3 +24,16 @@ func TestMeterTables(t *testing.T) {
 		t.Fatal(a)
 	}
 }
+
+func TestCommonHouseSectionCannotReenableIndividualParser(t *testing.T) {
+	row := "Отопление 00000000001 01.01.2030 по счетчику 01.02.2026 123"
+	water := "Приборы учета\nХолодное\n00000000001 водоснабжение\n01. 01.2030 12. 345"
+	for _, title := range []string{"Общедомовой прибор учета (ОДПУ)", "Коллективный прибор учёта", "Показания по ОДПУ"} {
+		if a := ParseMeters(title + "\nПо типу прибора\nПредыдущее показание\n" + row + "\n" + water); len(a) != 0 {
+			t.Fatal(title, a)
+		}
+		if a := ParseMeters(title + "\nПредыдущее\n" + row + "\nИПУ Предыдущее\n" + row); len(a) != 1 || a[0].Previous != "123" {
+			t.Fatal(a)
+		}
+	}
+}

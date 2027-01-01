@@ -165,7 +165,13 @@ func validateBackup(ctx context.Context, c *sql.Conn) error {
 		if e := r.Scan(&raw); e != nil {
 			return e
 		}
-		return json.Unmarshal([]byte(raw), &qr)
+		if len(raw) > 2<<20 {
+			return errors.New("Слишком большой QR")
+		}
+		if e := json.Unmarshal([]byte(raw), &qr); e != nil {
+			return e
+		}
+		return qr.NormalizeQR()
 	}); e != nil {
 		return e
 	}

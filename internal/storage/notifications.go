@@ -189,7 +189,7 @@ func (s *Store) RefreshNotifications(ctx context.Context, now time.Time) (domain
 		}
 	}
 	// New invoices are created by the import trigger, not by scanning history.
-	if _, err = tx.ExecContext(ctx, `UPDATE notifications SET resolved_at=? WHERE kind='new' AND resolved_at='' AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.active=1 AND 'new:'||d.sha256=notifications.key)`, stamp); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE notifications SET resolved_at=? WHERE kind='new' AND resolved_at='' AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.active=1 AND d.sha256=substr(notifications.key,5) AND 'new:'||d.sha256=notifications.key)`, stamp); err != nil {
 		return out, err
 	}
 	rows, err = tx.QueryContext(ctx, "SELECT key FROM notifications WHERE kind<>'new' AND resolved_at=''")
