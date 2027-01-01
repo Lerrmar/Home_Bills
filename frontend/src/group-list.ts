@@ -33,15 +33,15 @@ export class GroupList<T>{
   const refresh=()=>this.render(root,options);
   const control=(text:string,id:string,fn:()=>void,off=false)=>{const b=node('button',text,'secondary');b.type='button';b.dataset.groupControl=id;b.disabled=off||!!disabled;b.onclick=fn;return b};
   const pageBar=(page:{index:number;last:number;start:number;end:number},count:number,kind:string,change:(n:number)=>void)=>{
-   const bar=node('div','','group-pager');bar.append(control('Назад',kind+'-prev',()=>change(page.index-1),page.index===0));
-   const label=node('span',(page.start+1)+'–'+page.end+' из '+count,'muted');label.setAttribute('aria-live','polite');bar.append(label,control('Далее',kind+'-next',()=>change(page.index+1),page.index===page.last));return bar;
+   const bar=node('div','','group-pager');bar.append(control(kind==='groups'?'Предыдущие группы':'Предыдущие строки',kind+'-prev',()=>change(page.index-1),page.index===0));
+   const label=node('span',(page.start+1)+'–'+page.end+' из '+count,'muted');label.setAttribute('aria-live','polite');bar.append(label,control(kind==='groups'?'Следующие группы':'Следующие строки',kind+'-next',()=>change(page.index+1),page.index===page.last));return bar;
   };
   const page=pageSlice(groups,this.groupPage,groupLimit);this.groupPage=page.index;
   const toolbar=node('div','','group-toolbar'),count=node('span','Групп: '+groups.length,'muted'),label=node('label','Строк в группе '),size=node('select');
   size.setAttribute('aria-label','Строк в группе');size.dataset.groupControl='size';size.disabled=!!disabled;
   for(const n of pageSizes)size.add(new Option(String(n),String(n)));size.value=String(this.size);
   size.onchange=()=>{this.size=pageSize(size.value);this.rowPage=0;if(this.persistent)writeUI(this.id+'-size',size.value);refresh()};
-  label.append(size);toolbar.append(count,label);if(page.last)toolbar.append(pageBar(page,groups.length,'groups',n=>{this.groupPage=n;refresh()}));root.append(toolbar);
+  label.append(size);toolbar.append(count,label);if(page.last)toolbar.append(pageBar(page,groups.length,'groups',n=>{this.groupPage=n;const next=pageSlice(groups,n,groupLimit).rows[0];this.selected=next?.key??null;this.rowPage=0;if(this.persistent&&this.selected)writeUI(this.id+'-group',this.selected);refresh()}));root.append(toolbar);
   let section:string|undefined;
   for(const g of page.rows){
    if(g.section!==section){section=g.section;if(section)root.append(node('h3',section,'group-section'));}

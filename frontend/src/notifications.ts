@@ -1,3 +1,4 @@
+import {pageSlice} from './group-model.js';
 import type {CatalogService} from './catalog.js';
 type Rule={accountId:number;expectedDay:number;paymentDay:number;leadDays:number;startPeriod:string};
 type Notice={key:string;kind:'new'|'review'|'missing'|'due';detail:string;period:string;createdAt:string;readAt:string;resolvedAt:string};
@@ -19,7 +20,7 @@ const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById
 let service:()=>NotificationService|undefined;
 let report:(message:string,type?:string)=>void;
 let navigate:(target:NoticeTarget)=>void;
-let data:State={items:[],rules:[]}, loading=false,again=false,dirty=false,mutating=false,limit=100,ready=false;
+let data:State={items:[],rules:[]}, loading=false,again=false,dirty=false,mutating=false,page=0,ready=false;
 export const notificationsBusy=()=>mutating;
 const labels={new:'Новая квитанция',review:'Требуется проверка',missing:'Нет квитанции',due:'Напоминание об оплате'};
 function make<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;}
@@ -28,18 +29,19 @@ function render(){
  const badge=el('notice-badge');badge.textContent=String(count);badge.hidden=count===0;
  el('notice-summary').textContent=count+' непрочитанных · '+data.items.filter(n=>!n.resolvedAt).length+' активных';
  el<HTMLButtonElement>('notice-read-all').disabled=!ready||mutating||count===0;
- const list=el('notice-list');list.replaceChildren();
+ const list=el('notice-list'),focus=(document.activeElement as HTMLElement|null)?.dataset.noticeControl;list.replaceChildren();
  const unread=el<HTMLInputElement>('notice-unread').checked,history=el<HTMLInputElement>('notice-history').checked;
  const shown=data.items.filter(n=>(!n.resolvedAt||history)&&(!unread||(!n.readAt&&!n.resolvedAt)||Boolean(n.resolvedAt&&history)));
  if(!shown.length)list.append(make('p',ready?'Нет уведомлений по выбранному фильтру.':'Загрузка уведомлений…','list-empty'));
- for(const n of shown.slice(0,limit)){
+ const slice=pageSlice(shown,page,50);page=slice.index;
+ for(const n of slice.rows){
   const row=make('div','','catalog-row'),info=make('div','','row-info'),actions=make('div','','row-actions');
   info.append(make('strong',labels[n.kind]+(n.resolvedAt?' · устранено':''),!n.readAt&&!n.resolvedAt?'notice-unread':''),make('div',n.detail,'row-detail'),make('div',[n.period,new Date(n.createdAt).toLocaleDateString('ru-RU'),n.readAt?'Прочитано':''].filter(Boolean).join(' · '),'muted'));
   if(!n.readAt&&!n.resolvedAt){const b=make('button','Прочитано','secondary');b.disabled=mutating;b.onclick=()=>void mark(n.key);actions.append(b);}
   const target=noticeTarget(n);if(target){const b=make('button',target.page==='overview'?'Открыть счёт':'Открыть квитанцию','secondary');b.onclick=()=>navigate(target);actions.append(b);}
   row.append(info,actions);list.append(row);
  }
- if(shown.length>limit){const b=make('button','Показать ещё','secondary');b.onclick=()=>{limit+=100;render();};list.append(b);}
+ if(shown.length>50){const bar=make('div','','group-pager');for(const [label,step,off] of [['Предыдущие уведомления',-1,page===0],['Следующие уведомления',1,page===slice.last]] as const){const b=make('button',label,'secondary');b.type='button';b.disabled=off;b.dataset.noticeControl=String(step);b.onclick=()=>{page+=step;render();};bar.append(b);}const caption=make('span',(slice.start+1)+'–'+slice.end+' из '+shown.length,'muted');caption.setAttribute('aria-live','polite');bar.insertBefore(caption,bar.lastChild);list.append(bar);if(focus){const buttons=[...bar.querySelectorAll('button')];(buttons.find(b=>b.dataset.noticeControl===focus&&!b.disabled)??buttons.find(b=>!b.disabled))?.focus({preventScroll:true});}}
 }
 function renderRule(){
  const id=Number(el<HTMLSelectElement>('rule-account').value);
@@ -81,7 +83,7 @@ async function mark(key:string){
 }
 export function initNotifications(get:()=>NotificationService|undefined,notify:(message:string,type?:string)=>void,open:(target:NoticeTarget)=>void){
  service=get;report=notify;navigate=open;
- el('notice-unread').onchange=el('notice-history').onchange=()=>{limit=100;render();};
+ el('notice-unread').onchange=el('notice-history').onchange=()=>{page=0;render();};
  el('notice-refresh').onclick=()=>void refreshNotifications();el('notice-read-all').onclick=()=>void mark('');
  el('rule-account').onchange=()=>renderRule();
  for(const id of ['rule-expected','rule-payment','rule-lead'])el(id).oninput=()=>{dirty=true;};
@@ -93,6 +95,7 @@ export function initNotifications(get:()=>NotificationService|undefined,notify:(
   catch(err){report(typeof err==='string'?err:'Не удалось сохранить сроки','error');}
   finally{mutating=false;controls();await refreshNotifications();}
  };
+ document.addEventListener('ui-reset',()=>{page=0;data={items:[],rules:[]};render();});
  document.addEventListener('bills-changed',()=>void refreshNotifications());
  render();controls();
 }

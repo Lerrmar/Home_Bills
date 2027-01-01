@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
@@ -86,19 +88,14 @@ func readDocuments(ctx context.Context, q queryer, compact bool) ([]domain.Docum
 	defer rows.Close()
 	for rows.Next() {
 		var d domain.Document
-		var qrJSON string
+		var qrJSON sql.RawBytes
 		if err = rows.Scan(&d.ID, &d.SHA256, &d.OriginalName, &d.Size, &d.ImportedAt, &d.Source, &d.PropertyID, &d.AccountID, &d.Period, &d.Active, &d.Recognition.Status, &d.Recognition.Provider, &d.Recognition.Account, &d.Recognition.Period, &d.Recognition.Amount, &d.Recognition.Accrued, &d.Amount, &d.Accrued, &d.Confirmed, &d.Preferred, &qrJSON, &d.ConfirmationSource, &d.AutoStatus, &d.DetectedAddress); err != nil {
 			return nil, err
 		}
-		d.QR = safeQR(qrJSON)
 		if compact {
-			for i := range d.QR.Codes {
-				c := &d.QR.Codes[i]
-				c.HasRaw = c.Raw != ""
-				c.Raw = ""
-				c.Fields = nil
-				c.Issues = nil
-			}
+			d.QR = compactQR(qrJSON)
+		} else {
+			d.QR = safeQRBytes(qrJSON)
 		}
 		if d.QR.Status == "pending" || d.QR.Suggestion.Status == "" {
 			d.QR.Suggestion = d.Recognition
@@ -240,10 +237,74 @@ func (s *Store) PaymentCandidate(ctx context.Context, id int64) (domain.Document
 }
 
 // Invalid legacy data is displayed as requiring re-recognition, never as a usable payment QR.
-func safeQR(raw string) domain.QRAnalysis {
+func invalidQR() domain.QRAnalysis {
+	return domain.QRAnalysis{Status: "error", Codes: []domain.PaymentQR{}, Warnings: []string{"Некорректные данные QR — повторно распознайте оригинальный PDF"}}
+}
+func safeQR(raw string) domain.QRAnalysis { return safeQRBytes([]byte(raw)) }
+func safeQRBytes(raw []byte) domain.QRAnalysis {
 	var q domain.QRAnalysis
-	if len(raw) > 2<<20 || json.Unmarshal([]byte(raw), &q) != nil || q.NormalizeQR() != nil {
-		return domain.QRAnalysis{Status: "error", Codes: []domain.PaymentQR{}, Warnings: []string{"Некорректные данные QR — повторно распознайте оригинальный PDF"}}
+	if len(raw) > 2<<20 || json.Unmarshal(raw, &q) != nil || q.NormalizeQR() != nil {
+		return invalidQR()
+	}
+	return q
+}
+
+// Decode just raw presence and enforce the original length bound. The common
+// unescaped QR string never gets copied into a Go string or retained.
+type qrPresence bool
+
+func (p *qrPresence) UnmarshalJSON(b []byte) error {
+	if bytes.Equal(b, []byte("null")) {
+		*p = false
+		return nil
+	}
+	if len(b) < 2 || b[0] != '"' || b[len(b)-1] != '"' {
+		return errors.New("invalid QR raw")
+	}
+	if bytes.IndexByte(b, '\\') >= 0 || !utf8.Valid(b) {
+		var raw string
+		if e := json.Unmarshal(b, &raw); e != nil {
+			return e
+		}
+		if len(raw) > 8192 {
+			return errors.New("invalid QR raw")
+		}
+		*p = qrPresence(raw != "")
+		return nil
+	}
+	if len(b)-2 > 8192 {
+		return errors.New("invalid QR raw")
+	}
+	*p = qrPresence(len(b) > 2)
+	return nil
+}
+
+type compactCode struct {
+	domain.PaymentQR
+	Raw qrPresence `json:"raw"`
+}
+
+func compactQR(raw []byte) domain.QRAnalysis {
+	var envelope struct {
+		Status     string             `json:"status"`
+		Codes      []compactCode      `json:"codes"`
+		Warnings   []string           `json:"warnings"`
+		Suggestion domain.Recognition `json:"suggestion"`
+	}
+	if len(raw) > 2<<20 || json.Unmarshal(raw, &envelope) != nil {
+		return invalidQR()
+	}
+	q := domain.QRAnalysis{Status: envelope.Status, Warnings: envelope.Warnings, Suggestion: envelope.Suggestion, Codes: make([]domain.PaymentQR, len(envelope.Codes))}
+	for i, c := range envelope.Codes {
+		q.Codes[i] = c.PaymentQR
+		q.Codes[i].HasRaw = bool(c.Raw)
+	}
+	if q.NormalizeQR() != nil {
+		return invalidQR()
+	}
+	for i := range q.Codes {
+		q.Codes[i].Fields = nil
+		q.Codes[i].Issues = nil
 	}
 	return q
 }

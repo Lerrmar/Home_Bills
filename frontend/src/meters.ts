@@ -1,12 +1,13 @@
 import {extractMeterText} from './extract.js';
 import {GroupList} from './group-list.js';
 import {groupRows} from './group-model.js';
-import {meterRecords,monthlyUsage,usageSummary,type MeterDoc,type MeterRecord} from './meter-model.js';
+import {MeterScanQueue,meterRecords,monthlyUsage,usageSummary,type MeterDoc,type MeterRecord} from './meter-model.js';
 import {readUI,saveFields} from './ui-state.js';
 import {validPeriod} from './archive-model.js';
 export type MeterService={GetMeters():Promise<MeterDoc[]>;PreviewDocument(id:number):Promise<string>;RecognizeMeters(id:number,text:string):Promise<void>};
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
-let svc:()=>MeterService|undefined,blocked:()=>boolean,docs:MeterDoc[]=[],items:MeterRecord[]=[],busy=false,loading=false,restorePending=true,generation=0;
+let svc:()=>MeterService|undefined,blocked:()=>boolean,docs:MeterDoc[]=[],items:MeterRecord[]=[],busy=false,loading=false,restorePending=true,generation=0,dirty=false;
+const queue=new MeterScanQueue();
 const history=new GroupList<MeterRecord>('meters-history'),fields=['meter-property','meter-resource','meter-select','meter-year'] as const;
 export const metersBusy=()=>busy;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n};
@@ -61,7 +62,7 @@ function render(){
  const filtered=filters(),year=value('meter-year'),selected=filtered.filter(x=>!year||year==='all'||x.d.period.slice(0,4)===year);
  const unscanned=docs.filter(d=>!d.scanned).length;
  el('meter-summary').textContent=docs.length+' PDF · не проверено: '+unscanned+' · с показаниями: '+docs.filter(d=>d.readings.length).length;
- const button=el<HTMLButtonElement>('meter-scan');button.disabled=busy||loading||!docs.length;button.textContent=unscanned?'Проверить непроверенные PDF':'Перепроверить до 200 PDF';
+ const button=el<HTMLButtonElement>('meter-scan');button.disabled=busy||loading||!docs.length;const remaining=queue.remaining(docs);button.textContent=remaining&&remaining<docs.length?'Следующая партия · осталось '+remaining:unscanned?'Проверить архив (до 200 PDF)':'Перепроверить архив (до 200 PDF)';
  const groups=groupRows(selected,x=>{const y=validPeriod(x.d.period)?x.d.period.slice(0,4):'Период неизвестен';return {key:JSON.stringify([y,x.key]),label:identity(x),section:y}},(a,b)=>b.section.localeCompare(a.section)||a.label.localeCompare(b.label,'ru')||a.key.localeCompare(b.key));
  history.render(el('meter-table'),{groups,empty:'Явные индивидуальные показания по выбранным условиям не найдены.',disabled:busy||loading,render:(rows,target)=>{
   target.classList.add('stats-table-wrap');
@@ -72,15 +73,15 @@ function render(){
   table.append(body);target.append(table);
  }});drawChart(filtered);
 }
-export async function refreshMeters(){if(loading||busy||!svc())return;loading=true;const token=generation;try{const next=await svc()!.GetMeters();if(token!==generation)return;docs=next;items=meterRecords(docs)}catch{if(token!==generation)return;el('meter-status').textContent='Не удалось прочитать показания.';docs=[];items=[]}finally{loading=false;if(token===generation)render();else if(!el('meters').hidden)void refreshMeters()}}
+export async function refreshMeters(){if(!svc())return;if(loading||busy){dirty=true;return;}loading=true;dirty=false;const token=generation;try{const next=await svc()!.GetMeters();if(token!==generation)return;docs=next;items=meterRecords(docs)}catch{if(token!==generation)return;el('meter-status').textContent='Не удалось прочитать показания.';docs=[];items=[]}finally{loading=false;if(token===generation)render();if((dirty||token!==generation)&&!el('meters').hidden)void refreshMeters()}}
 export function initMeters(get:()=>MeterService|undefined,isBlocked:()=>boolean){svc=get;blocked=isBlocked;
  for(const id of fields)el(id).onchange=()=>{history.resetPage();render();saveFields(fields)};
  el('meter-reset').onclick=()=>{for(const id of fields)el<HTMLSelectElement>(id).value='';history.resetPage();render();saveFields(fields)};
- document.addEventListener('ui-reset',()=>{generation++;restorePending=true;docs=[];items=[];for(const id of fields)el<HTMLSelectElement>(id).value='';});
+ document.addEventListener('ui-reset',()=>{generation++;dirty=true;queue.reset();restorePending=true;docs=[];items=[];for(const id of fields)el<HTMLSelectElement>(id).value='';});
  el('meter-scan').onclick=async()=>{if(busy||loading||blocked()||!svc())return;busy=true;render();let failed=0;try {
-  const pending=docs.filter(d=>!d.scanned), batch=pending.length?pending.slice(0,200):docs.slice(0,200);
-  for(let i=0;i<batch.length;i++){el('meter-status').textContent='Читаем PDF '+(i+1)+' / '+batch.length+'…';try{const text=await extractMeterText(await svc()!.PreviewDocument(batch[i].id));if(!text.trim())throw Error('empty');await svc()!.RecognizeMeters(batch[i].id,text)}catch{failed++}}
-  el('meter-status').textContent='Проверено '+(batch.length-failed)+' · без текста / ошибки: '+failed+'.';
+  const batch=queue.next(docs);
+  for(let i=0;i<batch.length;i++){el('meter-status').textContent='Читаем PDF '+(i+1)+' / '+batch.length+'…';try{const text=await extractMeterText(await svc()!.PreviewDocument(batch[i].id));if(!text.trim())throw Error('empty');await svc()!.RecognizeMeters(batch[i].id,text)}catch{failed++}finally{queue.done(batch[i].id)}}
+  el('meter-status').textContent='Проверено '+(batch.length-failed)+' · без текста / ошибки: '+failed+'. '+(queue.remaining(docs)?'Осталось в проходе: '+queue.remaining(docs)+'.':'Проход завершён. Ошибки можно повторить следующим проходом.');
  }finally{busy=false;await refreshMeters()}};
  document.addEventListener('bills-changed',()=>{if(!el('meters').hidden)void refreshMeters()});
 }

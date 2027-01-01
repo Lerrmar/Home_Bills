@@ -82,7 +82,7 @@ select,dialog input{font:inherit;color:var(--text);background:var(--card);border
 :root{--stats-unpaid:#acc3b9;--stats-extra:#b16b17}
 :root[data-theme=dark]{--stats-unpaid:#4f6b60;--stats-extra:#f3be69}
 @media (prefers-color-scheme:dark){:root[data-theme=system]{--stats-unpaid:#4f6b60;--stats-extra:#f3be69}}
-.stats-legend span:nth-child(1):before{background:var(--stats-unpaid)}.stats-legend span:nth-child(2):before{background:var(--accent)}.stats-legend span:nth-child(3):before{background:var(--stats-extra);transform:rotate(45deg);border-radius:0;width:8px;height:8px}.stats-legend span:nth-child(4):before{background:var(--danger)}
+.stats-legend span:nth-child(1):before{background:var(--stats-unpaid)}.stats-legend span:nth-child(2):before{background:var(--accent)}.stats-legend span:nth-child(3):before{background:var(--stats-extra);transform:rotate(45deg);border-radius:0;width:8px;height:8px}.stats-legend span:nth-child(4):before{background:var(--stats-negative)}
 
 .meter-bars{padding:16px;display:grid;gap:12px}#meter-select{max-width:100%;min-width:0}#meters .panel-head{flex-wrap:wrap}
 /* Keep all navigation reachable even in the minimum-height window. */

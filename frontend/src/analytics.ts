@@ -1,3 +1,4 @@
+import {pageSlice} from './group-model.js';
 import {GroupList} from './group-list.js';
 import {groupRows} from './group-model.js';
 import {restoreFields,saveFields} from './ui-state.js';
@@ -23,12 +24,19 @@ function filter():Filter{return {from:el<HTMLInputElement>('stats-from').value,t
 function options(id:string,items:{id:number;label:string}[]){const sel=el<HTMLSelectElement>(id),old=sel.value;const opt=node('option','Все');opt.value='0';sel.replaceChildren(opt);for(const item of items){const o=node('option',item.label);o.value=String(item.id);sel.append(o)}if([...sel.options].some(o=>o.value===old))sel.value=old;}
 function renderAccounts(){if(!cat)return;const f=filter();options('stats-account',cat.accounts.filter(a=>(!f.property||a.propertyId===f.property)&&(!f.provider||a.providerId===f.provider)).map(a=>({id:a.id,label:[cat?.properties.find(p=>p.id===a.propertyId)?.name,cat?.providers.find(p=>p.id===a.providerId)?.name,'ЛС '+a.number,a.label,!a.active?'(архив)':''].filter(Boolean).join(' · ')})))}
 function table(container:string|HTMLElement,headers:string[],rows:string[][]){const wrap=typeof container==='string'?el(container):container;wrap.replaceChildren();if(!rows.length){wrap.append(node('p','Нет данных по выборке.','list-empty'));return}const t=node('table','','stats-table'),head=node('thead'),hr=node('tr');for(const h of headers){const th=node('th',h);th.scope='col';hr.append(th)}head.append(hr);t.append(head);const body=node('tbody');for(const r of rows){const tr=node('tr');for(const v of r)tr.append(node('td',v));body.append(tr)}t.append(body);wrap.append(t)}
-function groups(id:string,gs:Group[]){table(id,['Группа','Начислено','Оплачено за период','Оплаты вне столбика','Известно / неизвестно'],gs.map(g=>[g.name,money(g.accrued),money(g.paid),money(g.paid-g.coveredPaid),g.known+' / '+g.unknown]));}
+const summaryPages=new Map<string,number>();
+function groups(id:string,gs:Group[]){
+ const wrap=el(id),focus=(document.activeElement as HTMLElement|null)?.dataset.summaryPage;
+ const page=pageSlice(gs,summaryPages.get(id)??0,25);summaryPages.set(id,page.index);
+ table(wrap,['Группа','Начислено','Оплачено за период','Оплаты вне столбика','Известно / неизвестно'],page.rows.map(g=>[g.name,money(g.accrued),money(g.paid),money(g.paid-g.coveredPaid),g.known+' / '+g.unknown]));
+ if(gs.length>25){const bar=node('div','','group-pager');for(const [label,step,disabled] of [['Предыдущие строки',-1,page.index===0],['Следующие строки',1,page.index===page.last]] as const){const b=node('button',label,'secondary');b.type='button';b.dataset.summaryPage=id+step;b.disabled=disabled;b.onclick=()=>{summaryPages.set(id,page.index+step);groups(id,gs);};bar.append(b);}const caption=node('span',(page.start+1)+'–'+page.end+' из '+gs.length,'muted');caption.setAttribute('aria-live','polite');bar.insertBefore(caption,bar.lastChild);wrap.append(bar);if(focus){const buttons=[...bar.querySelectorAll('button')];(buttons.find(b=>b.dataset.summaryPage===focus&&!b.disabled)??buttons.find(b=>!b.disabled))?.focus({preventScroll:true});}}
+ if(id==='stats-groups'&&gs.length>20)wrap.append(node('p','На графике первые 20 групп; таблица и Excel содержат все группы.','muted'));
+}
 // A single bar shows known positive charges; filling is capped per LS/period
 // by the backend. Negative adjustments and payments outside the fill are separate.
 function chartColors(){
  const style=getComputedStyle(document.documentElement);
- return {text:style.getPropertyValue('--text').trim(),line:style.getPropertyValue('--line').trim(),charge:style.getPropertyValue('--stats-unpaid').trim(),paid:style.getPropertyValue('--stats-paid').trim(),extra:style.getPropertyValue('--stats-extra').trim(),negative:style.getPropertyValue('--danger').trim()};
+ return {text:style.getPropertyValue('--text').trim(),line:style.getPropertyValue('--line').trim(),charge:style.getPropertyValue('--stats-unpaid').trim(),paid:style.getPropertyValue('--stats-paid').trim(),extra:style.getPropertyValue('--stats-extra').trim(),negative:style.getPropertyValue('--stats-negative').trim()};
 }
 function diamond(ctx:CanvasRenderingContext2D,x:number,y:number,color:string,size=4){
  ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(x,y-size);ctx.lineTo(x+size,y);ctx.lineTo(x,y+size);ctx.lineTo(x-size,y);ctx.closePath();ctx.fill();
@@ -104,9 +112,9 @@ export function initAnalytics(bridge:()=>AnalyticsService|undefined,write:(f:Fil
  function changed(){dirty=true;el<HTMLButtonElement>('stats-export').disabled=true;el('stats-status').textContent='Нажмите «Построить отчёт» для новых параметров.';}
  el('stats-form').addEventListener('submit',e=>{e.preventDefault();void refreshAnalytics()});
  for(const id of ['stats-from','stats-to','stats-property','stats-provider','stats-account'])el(id).addEventListener('change',()=>{if(id==='stats-property'||id==='stats-provider')renderAccounts();saveFields(statsFields);detailGroups.resetPage();changed()});
- el('stats-group').onchange=()=>{saveFields(['stats-group']);if(report){groups('stats-groups',report[el<HTMLSelectElement>('stats-group').value as 'properties'|'providers'|'services']);drawGroup()}};
+ el('stats-group').onchange=()=>{summaryPages.delete('stats-groups');saveFields(['stats-group']);if(report){groups('stats-groups',report[el<HTMLSelectElement>('stats-group').value as 'properties'|'providers'|'services']);drawGroup()}};
  el('stats-export').onclick=async()=>{if(!report||dirty||exporting)return;exporting=true;el<HTMLButtonElement>('stats-export').disabled=true;try{const ok=await exporter(report.filter);if(ok)el('stats-status').textContent='Excel сохранён.'}catch(e){el('stats-status').textContent=typeof e==='string'?e:'Не удалось сохранить Excel'}finally{exporting=false;el<HTMLButtonElement>('stats-export').disabled=dirty}};
- document.addEventListener('ui-reset',()=>{serial++;restoreStats=true;report=undefined;el<HTMLInputElement>('stats-from').value=month(start);el<HTMLInputElement>('stats-to').value=month(end);for(const id of ['stats-property','stats-provider','stats-account','stats-group'])el<HTMLSelectElement>(id).selectedIndex=0;dirty=true;});
+ document.addEventListener('ui-reset',()=>{summaryPages.clear();serial++;restoreStats=true;report=undefined;el<HTMLInputElement>('stats-from').value=month(start);el<HTMLInputElement>('stats-to').value=month(end);for(const id of ['stats-property','stats-provider','stats-account','stats-group'])el<HTMLSelectElement>(id).selectedIndex=0;dirty=true;});
  el('stats-reset').onclick=()=>{el<HTMLInputElement>('stats-from').value=month(start);el<HTMLInputElement>('stats-to').value=month(end);for(const id of ['stats-property','stats-provider','stats-account'])el<HTMLSelectElement>(id).selectedIndex=0;renderAccounts();saveFields(statsFields);detailGroups.resetPage();void refreshAnalytics()};
  document.addEventListener('bills-changed',()=>{dirty=true;if(!el('analytics').hidden)void refreshAnalytics();});window.addEventListener('resize',()=>{draw();drawGroup()});
 }

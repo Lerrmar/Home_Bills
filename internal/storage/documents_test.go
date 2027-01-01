@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -444,5 +446,30 @@ func TestBillingSnapshotKeepsQRDetailsOnDemand(t *testing.T) {
 	full, e := s.DocumentQR(ctx, id)
 	if e != nil || full.Codes[0].Raw != q.Codes[0].Raw || full.Codes[0].Fields["test"] != "data" {
 		t.Fatal(full, e)
+	}
+}
+
+func TestCompactQRMatchesFullValidatedProjection(t *testing.T) {
+	for _, raw := range []string{
+		`{"status":"found","codes":[{"format":"url","page":1,"raw":"https://example.invalid/a","fields":{"name":"synthetic"},"issues":["example"]}],"warnings":[]}`,
+		`{"status":"found","codes":[{"format":"url","page":1,"raw":"escaped\u0020value"}]}`,
+		`{"status":"found","codes":[{"format":"url","page":1,"raw":null}]}`,
+		`{"status":"found","codes":null}`,
+		`{"status":"found","codes":[{"format":"url","page":1,"raw":42}]}`,
+		`{"status":"found","codes":[{"format":"url","page":1,"raw":"test","fields":{"x":42}}]}`,
+		`{"status":"found","codes":[{"format":"url","page":1,"raw":"` + strings.Repeat("x", 8193) + `"}]}`,
+	} {
+		full := safeQR(raw)
+		for i := range full.Codes {
+			c := &full.Codes[i]
+			c.HasRaw = c.Raw != ""
+			c.Raw = ""
+			c.Fields = nil
+			c.Issues = nil
+		}
+		compact := compactQR([]byte(raw))
+		if !reflect.DeepEqual(full, compact) {
+			t.Fatalf("projection mismatch: full=%+v compact=%+v", full, compact)
+		}
 	}
 }

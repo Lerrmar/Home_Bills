@@ -86,3 +86,43 @@ func ValidateLocalFile(path string) error {
 	}
 	return nil
 }
+
+// WriteNewFileAtomic publishes only a completed, synced file. A process crash
+// may leave a uniquely named .part, never a backup with the final extension.
+func WriteNewFileAtomic(path string, write func(io.Writer) error) error {
+	if !LocalPath(path) || WatchDirectory(filepath.Dir(path)) != nil {
+		return ErrRead
+	}
+	f, e := os.CreateTemp(filepath.Dir(path), ".homebills-*.part")
+	if e != nil {
+		return e
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	e = write(f)
+	if e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e == nil {
+		e = ce
+	}
+	if e != nil {
+		return e
+	}
+	return PublishNewFile(tmp, path)
+}
+
+// PublishNewFile moves a closed, synced temporary file without replacing an
+// existing destination. Source and target must be in the same local directory.
+func PublishNewFile(tmp, path string) error {
+	if !LocalPath(tmp) || !LocalPath(path) || filepath.Dir(tmp) != filepath.Dir(path) || WatchDirectory(filepath.Dir(path)) != nil {
+		return ErrRead
+	}
+	f, e := openRename(tmp)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return moveOpenFile(f, tmp, path)
+}

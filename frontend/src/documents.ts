@@ -5,7 +5,7 @@ import {archiveFilter,coverage,normalize,validPeriod,type ArchiveEntry} from './
 import {readUI,writeUI,restoreFields,saveFields,resetUI} from './ui-state.js';
 import type {NoticeTarget} from './notifications.js';
 import {extractPDF,type QRInput} from './extract.js';
-import {refreshCatalog,type Catalog,type CatalogService} from './catalog.js';
+import {refreshCatalog,createFromReview,type Catalog,type CatalogService} from './catalog.js';
 import type {PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask} from 'pdfjs-dist';
 type Recognition={status:string;provider:string;account:string;period:string;amount:number|null;accrued:number|null};
 type PaymentQR={format:string;page:number;fields:Record<string,string>;raw?:string;hasRaw?:boolean;provider:string;account:string;period:string;amount:number|null;issues:string[]};
@@ -488,7 +488,7 @@ function accountChoices(selected:number|null){
  for(const a of catalog.accounts.filter(a=>a.propertyId===p&&((a.active&&prop(p)?.active&&provider(a.providerId)?.active)||a.id===selected))){
   s.add(new Option((provider(a.providerId)?.name??'Поставщик')+' · '+a.number+(a.label?' · '+a.label:'')+(!a.active?' (архив)':''),String(a.id)));
  }
- s.value=selected===null?'':String(selected);s.disabled=!p;
+ s.value=selected===null?'':String(selected);s.disabled=!p;el<HTMLButtonElement>('link-add-account').disabled=!p||!prop(p)?.active;
 }
 let linkRequest=0;
 async function openLink(d:DocumentRow){
@@ -536,6 +536,22 @@ async function openLink(d:DocumentRow){
  }
  if(d.qr?.codes?.some(c=>c.format==='ST00012'))qrArea.append(node('p','Реквизиты из QR не проверены банком. Дополнительные суммы и страховка не прибавляются автоматически.','muted'));
  el('link-name').textContent=d.originalName;el('link-error').hidden=true;linkDialog.showModal();
+}
+async function addReviewEntry(kind:'property'|'account'){
+ if(!current||busy||!linkDialog.open)return;
+ const property=Number(el<HTMLSelectElement>('link-property').value)||0;
+ busy=true;el('link-error').hidden=true;
+ for(const id of ['link-save','link-cancel','link-add-property','link-add-account'])el<HTMLButtonElement>(id).disabled=true;
+ try{
+  const id=await createFromReview(kind,property);if(id===null)return;
+  catalog=await getService()!.GetCatalog();reindex();dirty=true;
+  const sel=el<HTMLSelectElement>('link-property');sel.replaceChildren(new Option('Без объекта',''));
+  for(const p of catalog.properties.filter(p=>p.active||p.id===current?.propertyId))sel.add(new Option(p.name+(p.active?'':' (архив)'),String(p.id)));
+  const next=kind==='property'?id:property;sel.value=String(next);accountChoices(kind==='account'?id:null);
+  el<HTMLInputElement>('review-confirm').checked=false;el<HTMLInputElement>('review-preferred').checked=false;
+  el(kind==='property'?'link-account':'review-confirm').focus();
+ }catch(err){el('link-error').textContent=message(err);el('link-error').hidden=false;}
+ finally{busy=false;for(const id of ['link-save','link-cancel','link-add-property'])el<HTMLButtonElement>(id).disabled=false;el<HTMLButtonElement>('link-add-account').disabled=!prop(Number(el<HTMLSelectElement>('link-property').value))?.active;}
 }
 async function saveLink(event:Event){
  event.preventDefault();if(!current||busy)return;
@@ -715,6 +731,8 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
  for(const id of ['link-property','link-account','link-period','review-amount','review-accrued'])el(id).addEventListener('input',()=>{el<HTMLInputElement>('review-confirm').checked=false;el<HTMLInputElement>('review-preferred').checked=false;});
  el('review-confirm').addEventListener('change',()=>{if(!el<HTMLInputElement>('review-confirm').checked)el<HTMLInputElement>('review-preferred').checked=false;});
  el('link-property').addEventListener('change',()=>accountChoices(null));
+ el('link-add-property').onclick=()=>void addReviewEntry('property');
+ el('link-add-account').onclick=()=>void addReviewEntry('account');
  el('link-form').addEventListener('submit',e=>void saveLink(e));
  el('link-cancel').addEventListener('click',()=>{if(!busy)linkDialog.close();});
  linkDialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});

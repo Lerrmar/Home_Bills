@@ -56,6 +56,27 @@ func amount(text, pattern string) *int64 {
 	}))
 }
 
+// Read each explicitly labelled amount in full, including malformed repeats.
+// Missing fields are distinct from present but ambiguous values.
+func printedAmount(text, label string) (*int64, bool) {
+	pattern := regexp.MustCompile(`(?m)^ *` + label + ` *([^\n]*)$`)
+	var value *int64
+	found := false
+	for _, m := range pattern.FindAllStringSubmatch(text, -1) {
+		found = true
+		parsed := rtkMoneyLine.FindStringSubmatch(strings.TrimSpace(m[1]))
+		if parsed == nil {
+			return nil, true
+		}
+		n := cents(parsed[1])
+		if n == nil || value != nil && *value != *n {
+			return nil, true
+		}
+		value = n
+	}
+	return value, found
+}
+
 // A dash in the supported Resident ID total is not an arbitrary missing value.
 // Require a consistent printed total, plus a nonpositive current charge or an
 // explicitly printed credit covering the charge. Routing still requires an
@@ -139,21 +160,26 @@ func Parse(text string) domain.Recognition {
 	}
 	r.Status = "partial"
 	periodText := ""
+	malformedAccrued := false
+	var present bool
 	switch r.Provider {
 	case "residentid":
 		r.Account = unique(header, `л/с +([0-9]+)`, first)
 		periodText = unique(header, `начислено за +([^\n]+)`, first)
-		r.Accrued = amount(header, `начислено за +[а-я]+ +[0-9]{4} +`+money)
+		r.Accrued, present = printedAmount(header, `начислено за +[а-я]+ +[0-9]{4}`)
+		malformedAccrued = present && r.Accrued == nil
 	case "epd47":
 		r.Account = unique(header, `счет на оплату по лс +([0-9]+)`, first)
 		periodText = unique(header, `счет на оплату по лс +[0-9]+ +([^\n]+)`, first)
-		r.Amount = amount(header, `итого к оплате за жку *: +`+money)
-		r.Accrued = amount(header, `начислено за период *: +`+money)
+		r.Amount, _ = printedAmount(header, `итого к оплате за жку *:`)
+		r.Accrued, present = printedAmount(header, `начислено за период *:`)
+		malformedAccrued = present && r.Accrued == nil
 	case "rtk":
 		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
 		periodText = unique(header, `единый платежный документ за +([^\n]+)`, first)
 		r.Amount, _ = rtkField(t, "всего к оплате")
-		r.Accrued, _ = rtkField(t, "начислено в текущем периоде")
+		r.Accrued, present = rtkField(t, "начислено в текущем периоде")
+		malformedAccrued = present && r.Accrued == nil
 	case "rks":
 		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
 		periodText = unique(header, `(?m)^за +([^\n]+)`, first)
@@ -196,6 +222,11 @@ func Parse(text string) domain.Recognition {
 		if rtkZeroBalance(t, r) {
 			r.ZeroBalanceVerified = true
 		}
+	}
+	// A malformed printed charge must not permit auto-confirmation even when the QR total agrees.
+	if malformedAccrued {
+		r.Amount = nil
+		r.ZeroBalanceVerified = false
 	}
 	if r.Account != "" && r.Period != "" && r.Amount != nil {
 		r.Status = "recognized"

@@ -3,11 +3,15 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"github.com/Lerrmar/Home_Bills/internal/analytics"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -303,5 +307,131 @@ func TestBackupProgress(t *testing.T) {
 	}
 	if _, e = os.Stat(cancelled); !os.IsNotExist(e) {
 		t.Fatal("partial backup retained")
+	}
+}
+
+func TestBackupRejectsConsistentHashInvalidAttachments(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	id, _, e := s.ImportDocument(ctx, "demo.pdf", demoPDF("synthetic"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(t.TempDir(), "copy.homebills")
+	if e = s.Backup(ctx, path); e != nil {
+		t.Fatal(e)
+	}
+	bad := []byte("synthetic invalid PDF")
+	db, e := sql.Open("sqlite", path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("UPDATE documents SET sha256=?,size=?", fmt.Sprintf("%x", sha256.Sum256(bad)), len(bad)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("UPDATE document_blobs SET content=?", bad); e != nil {
+		t.Fatal(e)
+	}
+	db.Close()
+	if _, e = s.InspectBackup(ctx, path); e == nil {
+		t.Fatal("preview accepted invalid PDF")
+	}
+	if _, e = s.Restore(ctx, path); e == nil {
+		t.Fatal("restore accepted invalid PDF")
+	}
+	if b, e := s.DocumentBytes(ctx, id); e != nil || !bytes.Equal(b, demoPDF("synthetic")) {
+		t.Fatal("original changed", e)
+	}
+}
+func TestBackupCrashDoesNotPublish(t *testing.T) {
+	if path := os.Getenv("HB_AUDIT_BACKUP_DEST"); path != "" {
+		s, e := Open(os.Getenv("HB_AUDIT_BACKUP_DB"))
+		if e != nil {
+			os.Exit(81)
+		}
+		_ = s.BackupProgress(context.Background(), path, func(stage string, n, total int64) {
+			if stage == "backup-copy" && n > 0 && n < total {
+				os.Exit(82)
+			}
+		})
+		os.Exit(83)
+	}
+	dir := t.TempDir()
+	s, e := Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 150; i++ {
+		if _, _, e = s.ImportDocument(context.Background(), "demo.pdf", demoPDF(fmt.Sprint(i)+strings.Repeat("x", 1300))); e != nil {
+			t.Fatal(e)
+		}
+	}
+	s.Close()
+	dest := filepath.Join(t.TempDir(), "crash.homebills")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBackupCrashDoesNotPublish$")
+	cmd.Env = append(os.Environ(), "HB_AUDIT_BACKUP_DEST="+dest, "HB_AUDIT_BACKUP_DB="+dir)
+	if e = cmd.Run(); e == nil || cmd.ProcessState.ExitCode() != 82 {
+		t.Fatal("expected interruption", e)
+	}
+	if _, e = os.Stat(dest); !os.IsNotExist(e) {
+		t.Fatal("partial final file", e)
+	}
+}
+func TestBackupRejectsConsistentHashInvalidReceipt(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	p, e := s.SaveProperty(ctx, domain.Property{Name: "Synthetic", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := s.SaveAccount(ctx, domain.Account{PropertyID: p, ProviderID: 1, Number: "00001", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	id, _, e := s.ImportDocument(ctx, "demo.pdf", demoPDF("synthetic original"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	amount := int64(10000)
+	if e = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p, AccountID: &a, Period: "2025-01", Amount: &amount, Confirmed: true}); e != nil {
+		t.Fatal(e)
+	}
+	pay, e := s.AddPayment(ctx, domain.PaymentInput{DocumentID: id, Amount: 3000, PaidOn: "2025-02-02"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	original := demoPDF("receipt")
+	if e = s.AttachReceipt(ctx, pay, "receipt.pdf", original); e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(t.TempDir(), "copy.homebills")
+	if e = s.Backup(ctx, path); e != nil {
+		t.Fatal(e)
+	}
+	bad := []byte("synthetic invalid image")
+	db, e := sql.Open("sqlite", path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("UPDATE payment_receipts SET sha256=?,size=?,content=?,original_name='invalid.png',mime='image/png'", fmt.Sprintf("%x", sha256.Sum256(bad)), len(bad), bad); e != nil {
+		t.Fatal(e)
+	}
+	db.Close()
+	if _, e = s.InspectBackup(ctx, path); e == nil {
+		t.Fatal("preview accepted invalid image")
+	}
+	if _, e = s.Restore(ctx, path); e == nil {
+		t.Fatal("restore accepted invalid image")
+	}
+	if _, _, b, e := s.ReceiptBytes(ctx, pay); e != nil || !bytes.Equal(b, original) {
+		t.Fatal("receipt changed", e)
 	}
 }

@@ -101,7 +101,7 @@ func (s *Store) BackupProgress(ctx context.Context, path string, report func(str
 	if report != nil {
 		report("backup-copy", 0, info.Size())
 	}
-	return importer.WriteNewFile(path, func(w io.Writer) error {
+	return importer.WriteNewFileAtomic(path, func(w io.Writer) error {
 		return importer.CopyStableFile(ctx, snapshot, &copyProgress{w: w, total: info.Size(), report: report})
 	})
 }
@@ -178,6 +178,7 @@ func validateBackup(ctx context.Context, c *sql.Conn) error {
 	}
 	for _, q := range []string{
 		"SELECT 1 WHERE (SELECT count(*) FROM restore.preferences)!=1 OR (SELECT count(*) FROM restore.folder_watch)!=1",
+		"SELECT 1 FROM restore.documents WHERE preferred=1 AND active=0",
 		"SELECT 1 FROM restore.documents d LEFT JOIN restore.document_blobs b ON d.id=b.document_id WHERE b.document_id IS NULL",
 		"SELECT 1 FROM restore.payments p JOIN restore.documents d ON d.id=p.document_id WHERE (p.account_id<>coalesce(d.account_id,0) OR p.period<>d.period) AND p.voided_at='' ",
 		"SELECT 1 FROM restore.folder_seen f JOIN restore.documents d ON f.document_id=d.id WHERE f.sha256<>d.sha256",
@@ -185,6 +186,51 @@ func validateBackup(ctx context.Context, c *sql.Conn) error {
 		if e = noRows(ctx, c, q); e != nil {
 			return e
 		}
+	}
+	// Schema constraints cannot enforce calendar dates or all domain invariants.
+	if e = readRowsConn(ctx, c, `SELECT d.id,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.amount,d.accrued,d.confirmed,d.preferred,d.detected_period,d.detected_amount,d.detected_accrued FROM restore.documents d LEFT JOIN restore.accounts a ON a.id=d.account_id`, func(r *sql.Rows) error {
+		var l domain.DocumentLink
+		var detected string
+		var amount, accrued *int64
+		if e := r.Scan(&l.ID, &l.PropertyID, &l.AccountID, &l.Period, &l.Amount, &l.Accrued, &l.Confirmed, &l.Preferred, &detected, &amount, &accrued); e != nil {
+			return e
+		}
+		if l.Validate() != nil || (domain.Preferences{Theme: "system", Period: detected}).Validate() != nil {
+			return errors.New("Некорректный период или состояние квитанции в копии")
+		}
+		for _, v := range []*int64{amount, accrued} {
+			if v != nil && (*v < -domain.MaxAmount || *v > domain.MaxAmount) {
+				return errors.New("Некорректная сумма в копии")
+			}
+		}
+		return nil
+	}); e != nil {
+		return e
+	}
+	if e = readRowsConn(ctx, c, `SELECT document_id,amount,paid_on,period,reference,note,voided_at,void_reason FROM restore.payments`, func(r *sql.Rows) error {
+		var p domain.PaymentInput
+		var period, voided, reason string
+		if e := r.Scan(&p.DocumentID, &p.Amount, &p.PaidOn, &period, &p.Reference, &p.Note, &voided, &reason); e != nil {
+			return e
+		}
+		// Do not reject historic valid payments solely because the current clock has moved backwards.
+		date, e := time.Parse("2006-01-02", p.PaidOn)
+		if e != nil || date.Year() < 1 || date.Format("2006-01-02") != p.PaidOn || p.Amount <= 0 || p.Amount > domain.MaxAmount || period == "" || (domain.Preferences{Theme: "system", Period: period}).Validate() != nil {
+			return errors.New("Некорректный период, дата или сумма платежа в копии")
+		}
+		if voided != "" {
+			if _, e := time.Parse(time.RFC3339, voided); e != nil || domain.ValidateVoidReason(&reason) != nil {
+				return errors.New("Некорректная отмена платежа в копии")
+			}
+		} else if reason != "" {
+			return errors.New("Некорректное состояние платежа в копии")
+		}
+		return nil
+	}); e != nil {
+		return e
+	}
+	if e = noRows(ctx, c, `SELECT 1 FROM restore.payments WHERE voided_at='' GROUP BY account_id,period HAVING sum(amount)>999999999999`); e != nil {
+		return e
 	}
 	var prefs domain.Preferences
 	if e = c.QueryRowContext(ctx, "SELECT theme,period FROM restore.preferences WHERE id=1").Scan(&prefs.Theme, &prefs.Period); e != nil || prefs.Validate() != nil {
@@ -246,21 +292,22 @@ func validateBackup(ctx context.Context, c *sql.Conn) error {
 		}
 	}
 	// Verify each original/receipt using bounded one-row reads, no PDF parsing or execution.
-	for _, q := range []string{"SELECT d.sha256,d.size,b.content FROM restore.documents d JOIN restore.document_blobs b ON d.id=b.document_id", "SELECT sha256,size,content FROM restore.payment_receipts"} {
+	for _, q := range []string{"SELECT d.sha256,d.size,b.content,'original.pdf','application/pdf' FROM restore.documents d JOIN restore.document_blobs b ON d.id=b.document_id", "SELECT sha256,size,content,original_name,mime FROM restore.payment_receipts"} {
 		rows, e = c.QueryContext(ctx, q)
 		if e != nil {
 			return e
 		}
 		for rows.Next() {
-			var digest string
+			var digest, name, mime string
 			var size int
 			var data []byte
-			if e = rows.Scan(&digest, &size, &data); e != nil {
+			if e = rows.Scan(&digest, &size, &data, &name, &mime); e != nil {
 				rows.Close()
 				return e
 			}
 			h := sha256.Sum256(data)
-			if size != len(data) || hex.EncodeToString(h[:]) != digest {
+			kind, validation := importer.CheckReceipt(name, data)
+			if size != len(data) || hex.EncodeToString(h[:]) != digest || validation != nil || kind != mime {
 				rows.Close()
 				return errors.New("Нарушена целостность PDF или чека")
 			}
@@ -312,7 +359,11 @@ func (s *Store) RestoreChecked(ctx context.Context, path, digest string) (string
 		return "", e
 	}
 	safety := filepath.Join(s.dir, "before-restore-"+time.Now().UTC().Format("20060102-150405.000000000")+BackupExtension)
-	if e = vacuum(ctx, c, safety); e != nil {
+	safetyTemp := filepath.Join(dir, "safety-snapshot")
+	if e = vacuum(ctx, c, safetyTemp); e == nil {
+		e = importer.WriteNewFileAtomic(safety, func(w io.Writer) error { return importer.CopyStableFile(ctx, safetyTemp, w) })
+	}
+	if e != nil {
 		return "", errors.New("Не удалось создать страховочную копию; восстановление отменено")
 	}
 	tx, e := c.BeginTx(ctx, nil)

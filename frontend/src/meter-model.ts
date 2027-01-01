@@ -23,3 +23,17 @@ export function usageSummary(months:readonly MeterMonth[]){
  const last=known.at(-1),previous=last&&months[months.indexOf(last)-1];
  return {count:known.length,total:known.length?total:null,average:known.length?total/known.length:null,last:last?.period??'',change:last&&previous&&previous.usage!==null?last.usage!-previous.usage:null};
 }
+
+// A sweep attempts each document once, prioritizing unscanned PDFs. Errors
+// advance the cursor as well; only the next explicit sweep retries them.
+export class MeterScanQueue {
+ private attempted=new Set<number>();
+ reset(){this.attempted.clear();}
+ remaining(docs:readonly MeterDoc[]){return docs.filter(d=>!this.attempted.has(d.id)).length;}
+ next(docs:readonly MeterDoc[],limit=200){
+  if(!this.remaining(docs))this.reset();
+  const available=docs.filter(d=>!this.attempted.has(d.id));
+  return [...available.filter(d=>!d.scanned),...available.filter(d=>d.scanned)].slice(0,limit);
+ }
+ done(id:number){this.attempted.add(id);}
+}

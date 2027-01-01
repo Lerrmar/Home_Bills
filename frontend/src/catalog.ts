@@ -144,13 +144,22 @@ function openEditor(kind:Kind,existing?:Entry){
   field('label','Услуга или название (необязательно)',a.label,false,'text',120);
   field('namespace','Получатель / раздел счёта (необязательно)',a.namespace,false,'text',200,'Заполняйте, если одинаковые номера у одного поставщика относятся к разным получателям или разделам.');
  }
- dialog.showModal();
+ dialog.returnValue="";dialog.showModal();
+}
+// Reuse the normal editor above the open review dialog. Nothing is guessed.
+export async function createFromReview(kind:"property"|"account",propertyId=0):Promise<number|null>{
+ if(saving||dialog.open||!bridge?.())return null;
+ data=await bridge()!.GetCatalog();
+ if(kind==="account"&&!data.properties.some(p=>p.id===propertyId&&p.active))throw new Error("Сначала выберите действующий объект");
+ return new Promise(resolve=>{dialog.addEventListener("close",()=>{const id=Number(dialog.returnValue);resolve(Number.isSafeInteger(id)&&id>0?id:null)},{once:true});
+ openEditor(kind,kind==="account"?{id:0,propertyId,providerId:0,number:"",namespace:"",label:"",active:true}:undefined);
+ });
 }
 async function persist(kind:Kind,entry:Entry){
  const svc=bridge();if(!svc)throw new Error('Локальное приложение недоступно');
- if(kind==='property')await svc.SaveProperty(entry as Property);
- else if(kind==='provider')await svc.SaveProvider(entry as Provider);
- else await svc.SaveAccount(entry as Account);
+ if(kind==='property')return svc.SaveProperty(entry as Property);
+ else if(kind==='provider')return svc.SaveProvider(entry as Provider);
+ else return svc.SaveAccount(entry as Account);
 }
 export async function refreshCatalog(){
  const svc=bridge();if(!svc)throw new Error('Локальное приложение недоступно');
@@ -203,9 +212,10 @@ form.addEventListener('submit',async e=>{
  else if(kind==='provider')next={...entry as Provider,name:str('name'),website:(entry as Provider).website};
  else next={...entry as Account,propertyId:Number(str('propertyId')),providerId:Number(str('providerId')),number:str('number'),namespace:str('namespace'),label:str('label')};
  saving=true;el('editor-error').hidden=true;el<HTMLButtonElement>('save-edit').disabled=true;el<HTMLButtonElement>('cancel-edit').disabled=true;render();
- try{await persist(kind,next);}
+ let savedID:number;
+ try{savedID=await persist(kind,next);}
  catch(err){el('editor-error').textContent=errorText(err);el('editor-error').hidden=false;saving=false;el<HTMLButtonElement>('save-edit').disabled=false;el<HTMLButtonElement>('cancel-edit').disabled=false;render();return;}
- dialog.close();
+ dialog.close(String(savedID));
  try{await refreshCatalog();report('Запись сохранена.','success');}
  catch{data=undefined;report('Запись сохранена, но список недоступен. Перезапустите приложение.','error');}
  finally{saving=false;el<HTMLButtonElement>('save-edit').disabled=false;el<HTMLButtonElement>('cancel-edit').disabled=false;render();}

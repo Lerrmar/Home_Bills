@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {groupRows,monthGroup,orderMonths,pageSlice,pageSize} from '../dist/group-model.js';
 import {archiveFilter} from '../dist/archive-model.js';
-import {meterRecords,monthlyUsage,usageSummary} from '../dist/meter-model.js';
+import {MeterScanQueue,meterRecords,monthlyUsage,usageSummary} from '../dist/meter-model.js';
 test('ten years: groups and pages retain every record, search spans the whole archive',()=>{
  const rows=Array.from({length:6000},(_,i)=>{const period=(2017+Math.floor(i/600))+'-'+String(1+Math.floor(i/50)%12).padStart(2,'0');return {id:i,accountId:i%50+1,propertyId:1,providerId:1,period,linkedPeriod:period,active:true,chosen:true,confirmed:true,amount:101,accrued:101,paid:0,importedAt:period+'-01',search:'synthetic '+i,provider:'Test'}});
  const start=performance.now(),groups=groupRows(rows,r=>monthGroup(r.period),orderMonths);
@@ -34,4 +34,16 @@ test('meter history only uses exact confirmed LS / resource / meter / unit; miss
  assert.deepEqual(usageSummary(months),{count:4,total:6.5,average:1.625,last:'2026-10',change:1});
  assert.equal(usageSummary(monthlyUsage(items,items[0].key,'2024')).total,null);
  const unlinked=meterRecords([record(13,'2026-01','1',{accountId:null}),record(14,'2026-01','1',{accountId:null})]);assert.notEqual(unlinked[0].key,unlinked[1].key);assert.equal(monthlyUsage(unlinked,unlinked[0].key,'2026')[0].usage,null);
+});
+test('meter sweep advances past 200 failed PDFs and rechecks old scanned ones',()=>{
+ const docs=Array.from({length:401},(_,i)=>({id:i+1,scanned:i>=201,readings:[]}));
+ const queue=new MeterScanQueue();
+ const first=queue.next(docs);assert.equal(first.length,200);first.forEach(d=>queue.done(d.id));
+ const second=queue.next(docs);assert.equal(second[0].id,201);second.forEach(d=>queue.done(d.id));
+ const third=queue.next(docs);assert.deepEqual(third.map(d=>d.id),[401]);queue.done(401);
+ assert.equal(queue.remaining(docs),0);assert.equal(queue.next(docs)[0].id,1);
+});
+test('notification and summary pages cover every record with a fixed limit',()=>{
+ const records=Array.from({length:6000},(_,i)=>i);
+ for(const size of [25,50]){const rows=[];for(let p=0;p<6000/size;p++){const batch=pageSlice(records,p,size);assert.equal(batch.rows.length,size);rows.push(...batch.rows)}assert.deepEqual(rows,records);}
 });
