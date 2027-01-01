@@ -5,12 +5,12 @@ export type Extraction={text:string;meterText:string;status:'scanned'|'partial'|
 // Sort once rather than searching every accumulated row for every text item.
 async function pageText(page:import('pdfjs-dist').PDFPageProxy):Promise<string>{
  const content=await page.getTextContent();
- if(content.items.length>30000)return '';
+ if(content.items.length>30000)throw new Error('text limit');
  const items=content.items.flatMap(a=>('str' in a&&a.str.trim()&&Number.isFinite(a.transform[4])&&Number.isFinite(a.transform[5]))?[{x:a.transform[4],y:a.transform[5],s:a.str}]:[]);
  items.sort((a,b)=>b.y-a.y||a.x-b.x);
  const rows:{y:number;items:typeof items}[]=[];
  for(const a of items){let r=rows[rows.length-1];if(!r||Math.abs(r.y-a.y)>2){r={y:a.y,items:[]};rows.push(r);}r.items.push(a);}
- return rows.map(r=>r.items.sort((a,b)=>a.x-b.x).map(a=>a.s).join(' ')).join('\n').slice(0,200000);
+ const text=rows.map(r=>r.items.sort((a,b)=>a.x-b.x).map(a=>a.s).join(' ')).join('\n');if(text.length>200000)throw new Error('text limit');return text;
 }
 // The text summary is on page one. Scan up to three pages for all QR codes.
 // Only an in-memory PNG crosses the local Wails bridge; no URLs are followed.
@@ -32,10 +32,10 @@ export async function extractPDF(raw:string,decode:(png:string)=>Promise<string[
     try{
      const page=await doc.getPage(p);
      try{
-      const text=await pageText(page);
+      const text=await pageText(page);if(!text.trim())out.status='partial';
       if(p===1)out.text=text;out.meterText+=(out.meterText?"\n":"")+text;
 
-     }catch{/* QR can still be read from a page without text */}
+     }catch{out.status='partial'; /* QR can still be read for manual review */}
      if(expired)break;
      const base=page.getViewport({scale:1});
      if(!Number.isFinite(base.width)||!Number.isFinite(base.height)||base.width<=0||base.height<=0)throw new Error('page');
@@ -60,6 +60,7 @@ export async function extractPDF(raw:string,decode:(png:string)=>Promise<string[
     }catch{out.status='partial';}
     finally{canvas.width=0;canvas.height=0;}
    }
+   if(doc.numPages>1&&!out.codes.some(c=>c.text.startsWith('ST00012|')))out.status='partial';
   })(),new Promise<void>((_,reject)=>{timer=window.setTimeout(()=>{expired=true;reject(new Error('timeout'));},60000);})]);
  }catch{out.status=out.codes.length||out.text?'partial':'error';}
  finally{expired=true;if(timer!==undefined)clearTimeout(timer);await task.destroy().catch(()=>{});canvas.width=0;canvas.height=0;}

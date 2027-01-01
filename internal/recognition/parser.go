@@ -152,8 +152,8 @@ func Parse(text string) domain.Recognition {
 	case "rtk":
 		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
 		periodText = unique(header, `единый платежный документ за +([^\n]+)`, first)
-		r.Amount = amount(header, `всего к оплате *: +`+money)
-		r.Accrued = amount(header, `начислено в текущем периоде *: +`+money)
+		r.Amount, _ = rtkField(t, "всего к оплате")
+		r.Accrued, _ = rtkField(t, "начислено в текущем периоде")
 	case "rks":
 		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
 		periodText = unique(header, `(?m)^за +([^\n]+)`, first)
@@ -190,6 +190,13 @@ func Parse(text string) domain.Recognition {
 	if r.Provider == "residentid" {
 		r.Amount = residentPayable(header, r.Period, r.Accrued)
 	}
+	if r.Provider == "rtk" {
+		// Keep full-text conflicting repeats out of the automatic path.
+		r.Account = unique(t, `лицевой счет *: +([0-9]+)`, first)
+		if rtkZeroBalance(t, r) {
+			r.ZeroBalanceVerified = true
+		}
+	}
 	if r.Account != "" && r.Period != "" && r.Amount != nil {
 		r.Status = "recognized"
 	}
@@ -199,7 +206,13 @@ func Parse(text string) domain.Recognition {
 // PremisesAddress uses only a provider's explicitly identified recipient line.
 // Never treat the supplier's legal or mailing address as the property.
 func PremisesAddress(text, provider string) string {
-	if provider != "rks" || len(text) > 2000000 {
+	if len(text) > 2000000 {
+		return ""
+	}
+	if provider == "rtk" {
+		return rtkAddress(text)
+	}
+	if provider != "rks" {
 		return ""
 	}
 	for _, line := range strings.Split(text, "\n")[:min(5, len(strings.Split(text, "\n")))] {

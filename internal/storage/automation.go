@@ -103,7 +103,7 @@ func (s *Store) recognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 	}
 	// Previously bound/confirmed automatic invoices are not silently moved or changed.
 	if oldAccount != nil && (!retry || confirmed) {
-		if oldSource == "automatic" {
+		if oldSource == "automatic" || oldSource == "automatic_zero" {
 			return finish("Автоматически сопоставлено; повторная сверка не меняет сохранённые поля")
 		}
 		return finish("ЛС уже сопоставлен; проверьте поля вручную")
@@ -113,7 +113,16 @@ func (s *Store) recognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 	}
 	d := q.Suggestion
 	if d.Provider == "" || d.Account == "" || len(q.Warnings) > 0 || q.Status == "partial" || q.Status == "error" {
-		return finish("Требуется проверка поставщика, ЛС или QR")
+		switch {
+		case len(q.Warnings) > 0:
+			return finish("Расхождение текста и QR — откройте оригинал и сверьте предупреждения")
+		case q.Status == "error" || q.Status == "partial":
+			return finish("PDF проверен не полностью — повторите распознавание или проверьте оригинал")
+		case d.Provider == "":
+			return finish("Поставщик не распознан — выберите вручную")
+		default:
+			return finish("Лицевой счёт не распознан — выберите вручную")
+		}
 	}
 	if retry && ((oldPeriod != "" && oldPeriod != d.Period) || (oldAmount != nil && (d.Amount == nil || *oldAmount != *d.Amount)) || (oldAccrued != nil && (d.Accrued == nil || *oldAccrued != *d.Accrued))) {
 		return finish("Распознанные поля отличаются от ранее введённых — проверьте вручную")
@@ -273,9 +282,17 @@ func (s *Store) recognizeAndRoute(ctx context.Context, id int64, r domain.Recogn
 		auto = q.Status == "found" && len(q.Warnings) == 0 && len(c.Issues) == 0 && c.Raw != "" && r.Provider == c.Provider && r.Account == c.Account && r.Period != "" && r.Period == c.Period && r.Amount != nil && c.Amount != nil && *r.Amount == *c.Amount && c.Fields["personalacc"] != "" && c.Fields["bic"] != "" && c.Fields["payeeinn"] != ""
 	}
 	auto = auto && count == 1
+	zeroAuto := r.Provider == "rtk" && r.ZeroBalanceVerified && d.Provider == r.Provider && d.Account == r.Account && d.Period == r.Period && r.Amount != nil && *r.Amount == 0 && r.Accrued != nil && d.Amount != nil && *d.Amount == 0 && d.Accrued != nil && *d.Accrued == *r.Accrued && q.Status == "not_found" && len(q.Codes) == 0 && len(q.Warnings) == 0 && key != ""
 	status, source := "ЛС сопоставлен; проверьте сумму и период", ""
 	if auto {
 		status, source = "Автоматически сопоставлено и сверено по тексту и QR", "automatic"
+	} else if zeroAuto {
+		auto = true
+		status, source = "Нулевая сумма РТК: сверен текст и баланс; платёжного QR нет", "automatic_zero"
+	} else if d.Amount == nil || d.Period == "" {
+		status = "Не распознаны сумма к оплате или расчётный период — проверьте PDF"
+	} else if q.Status == "not_found" {
+		status = "Платёжный QR не найден; текст и баланс недостаточны для автоподтверждения — проверьте PDF"
 	}
 	if retry && oldProperty != nil && pid == *oldProperty && key != "" {
 		if _, e = tx.ExecContext(ctx, "INSERT INTO property_aliases(address_key,address,property_id) VALUES(?,?,?) ON CONFLICT(address_key) DO NOTHING", key, address, pid); e != nil {

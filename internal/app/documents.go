@@ -198,7 +198,12 @@ func (s *Service) recognizeQR(id int64, text, meterText, status string, codes []
 	address := recognition.PremisesAddress(text, r.Provider)
 	for _, c := range q.Codes {
 		if c.Format == "ST00012" && c.Fields["payeraddress"] != "" && len(q.Warnings) == 0 {
-			address = domain.CleanAddress(c.Fields["payeraddress"])
+			qrAddress := domain.CleanAddress(c.Fields["payeraddress"])
+			if a, b := domain.AddressKey(address), domain.AddressKey(qrAddress); a != "" && b != "" && a != b {
+				q.Warnings = append(q.Warnings, "Расхождение: адрес плательщика в тексте и QR")
+			} else if address == "" || (a == "" && b != "") {
+				address = qrAddress
+			}
 		}
 	}
 	// Do not overwrite previously extracted meter data when extraction failed.

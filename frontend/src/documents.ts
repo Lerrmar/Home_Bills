@@ -133,7 +133,7 @@ const prop=(id:number|null)=>id===null?undefined:propsByID.get(id);
 const account=(id:number|null)=>id===null?undefined:accountsByID.get(id);
 const provider=(id:number|null)=>id===null?undefined:providersByID.get(id);
 const draft=(d:DocumentRow)=>d.qr?.status==='pending'?d.recognition:(d.qr?.suggestion??d.recognition);
-const qrStatus=(d:DocumentRow)=>({pending:'QR ещё не проверен',found:'QR найдено: '+(d.qr?.codes?.length??0),not_found:'QR не найден',partial:'QR: неполное сканирование',error:'QR: ошибка сканирования'}[d.qr?.status]??'QR неизвестен');
+const qrStatus=(d:DocumentRow)=>d.confirmationSource==='automatic_zero'&&d.qr?.status==='not_found'?'QR для нулевого итога не найден; баланс сверен по тексту':({pending:'QR ещё не проверен',found:'QR найдено: '+(d.qr?.codes?.length??0),not_found:'QR не найден',partial:'QR: неполное сканирование',error:'QR: ошибка сканирования'}[d.qr?.status]??'QR неизвестен');
 function qrWarnings(d:DocumentRow):string[]{
  const warnings=[...(d.qr?.warnings??[])];if(!d.confirmed)return warnings;
  const a=account(d.accountId);
@@ -227,7 +227,7 @@ function renderOverviewRows(){
   const group=!valid?'review':due<=0?'zero':left?'overview':'paid';
   const r=rowKey(node('article','','bill '+group),'bill:'+key(a.id,month)),info=node('div','','bill-info'),buttons=node('div','','bill-actions'),qr=node('div','','payment-qr');
   info.append(node('strong',provider(a.providerId)?.name??'Поставщик'),node('div',prop(a.propertyId)?.name??'Объект'),node('small','ЛС '+a.number+(a.label?' · '+a.label:'')));
-  if(!valid)info.append(node('div',!ds.length?'Нет квитанции':ds.length>1&&!chosen?'Выберите актуальную версию':'Требуется проверка','attention'));
+  if(!valid){info.append(node('div',!ds.length?'Нет квитанции':ds.length>1&&!chosen?'Выберите актуальную версию':'Требуется проверка','attention'));if(ds.length===1&&ds[0].autoStatus)info.append(node('small',ds[0].autoStatus,'qr-warning'));}
   if(paid&&(!valid||paid!==due))info.append(node('div','Внесено '+fmt(paid)+(valid&&excessFor(chosen!)?' · сверх суммы '+fmt(excessFor(chosen!)):'')));
   if(ds.some(d=>qrWarnings(d).length))info.append(node('div','Есть расхождения QR','qr-warning'));
   if(group==='overview')renderPaymentQR(chosen!,qr);
@@ -242,7 +242,7 @@ function renderOverviewRows(){
    if(prop(a.propertyId)?.address)body.append(node('div',prop(a.propertyId)!.address));
    if(valid){
     body.append(node('div','К оплате по PDF '+fmt(due)+' · начислено '+fmt(chosen!.accrued)+' · остаток '+fmt(left)),
-     node('div',chosen!.confirmationSource==='automatic'?'Автосверено по тексту и QR':'Подтверждено вручную'));
+     node('div',chosen!.confirmationSource==='automatic'?'Автосверено по тексту и QR':chosen!.confirmationSource==='automatic_zero'?'Автосверено по тексту и балансу (без QR)':'Подтверждено вручную'));
     if(!left)body.append(action('Записать платёж',()=>openPayment(chosen!)));
    }
    body.append(node('div','Автопроверка оплаты не подключена'));
@@ -351,7 +351,7 @@ function renderArchiveRows(){
   const a=account(d.accountId),p=prop(d.propertyId),v=provider(a?.providerId??null);
   info.append(node('div',[p?.name??'Объект не выбран',a?((v?.name??'')+' · ЛС '+a.number):'ЛС не выбран',d.period||'Период не указан'].join(' · '),'muted row-detail'));
   if(!d.confirmed){const r=draft(d),suggested=[!a&&r.account?'ЛС '+r.account:'',!a&&effectiveProvider(d)?provider(effectiveProvider(d))?.name:'',!d.period&&r.period?r.period:''].filter(Boolean);if(suggested.length)info.append(node('div','Распознано (не подтверждено): '+suggested.join(' · '),'muted row-detail'));}
-  info.append(node('div',d.confirmed?(d.confirmationSource==='automatic'?'Автосверено · ':'Подтверждено · ')+'К оплате по PDF: '+fmt(d.amount):(d.recognition.status==='pending'||d.qr?.status==='pending')?'Ожидает распознавания':draft(d).status==='manual'?'Ручной ввод':('Черновик · к оплате: '+fmt(draft(d).amount)), 'row-detail'));
+  info.append(node('div',d.confirmed?(d.confirmationSource==='automatic'?'Автосверено · ':d.confirmationSource==='automatic_zero'?'Автосверено по балансу · ':'Подтверждено · ')+'К оплате по PDF: '+fmt(d.amount):(d.recognition.status==='pending'||d.qr?.status==='pending')?'Ожидает распознавания':draft(d).status==='manual'?'Ручной ввод':('Черновик · к оплате: '+fmt(draft(d).amount)), 'row-detail'));
   info.append(node('div',(d.confirmed?'Начислено: ':'Начислено (черновик): ')+fmt(d.confirmed?d.accrued:draft(d).accrued),'muted row-detail'));
   if(d.autoStatus)info.append(node('div',d.autoStatus,'muted row-detail'));
   info.append(node('small',qrStatus(d),'muted'));
@@ -497,11 +497,12 @@ async function openLink(d:DocumentRow){
  el<HTMLInputElement>('review-preferred').disabled=!d.active;
  const detected=catalog.providers.find(v=>v.code===r.provider)?.name;
  el('recognition-info').textContent=(detected?'Распознано: '+detected+' · ЛС '+(r.account||'неизвестен')+' · '+(r.period||'месяц неизвестен')+' · '+fmt(r.amount):'Нет распознанных данных. Введите значения с PDF вручную.')+(suggestion?' · Найдено точное совпадение ЛС.':'');
+ if(d.autoStatus)el('recognition-info').append(node('div',d.autoStatus,d.confirmed?'muted':'qr-warning'));
  if(d.detectedAddress)el('recognition-info').append(node('div','Адрес из квитанции: '+d.detectedAddress));
  const qrArea=el('qr-details');qrArea.replaceChildren();
  const summary=node('summary',qrStatus(d)+(qrWarnings(d).length?' · есть расхождения':''));
  qrArea.append(summary);
- (qrArea as HTMLDetailsElement).open=qrWarnings(d).length>0;
+ (qrArea as HTMLDetailsElement).open=qrWarnings(d).length>0||!d.confirmed;
  const source=d.recognition;
  qrArea.append(node('p','Текст PDF: ЛС '+(source.account||'—')+' · '+(source.period||'—')+' · '+fmt(source.amount),'muted'));
  for(const warning of qrWarnings(d))qrArea.append(node('p',warning,'qr-warning'));
@@ -515,7 +516,7 @@ async function openLink(d:DocumentRow){
    qrArea.append(dl);
   }else if(q.raw){qrArea.append(node('p',q.format==='url'?'Ссылка (не открывается автоматически):':'Неподдерживаемый формат:','muted'),node('p',q.raw,'qr-raw'));}
  }
- qrArea.append(node('p','Реквизиты из QR не проверены банком. Дополнительные суммы и страховка не прибавляются автоматически.','muted'));
+ if(d.qr?.codes?.some(c=>c.format==='ST00012'))qrArea.append(node('p','Реквизиты из QR не проверены банком. Дополнительные суммы и страховка не прибавляются автоматически.','muted'));
  el('link-name').textContent=d.originalName;el('link-error').hidden=true;linkDialog.showModal();
 }
 async function saveLink(event:Event){
