@@ -5,11 +5,14 @@ package update
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -22,20 +25,26 @@ const endpoint = "https://api.github.com/repos/Lerrmar/Home_Bills/releases/lates
 const releaseBase = "https://github.com/Lerrmar/Home_Bills/releases/download/"
 const maxAsset = 100 << 20
 
-var versionRE = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
+var versionRE = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(?:\.(0|[1-9][0-9]{0,4}))?$`)
 
-func version(v string) ([3]int, bool) {
-	var n [3]int
+func version(v string) ([4]int, bool) {
+	var n [4]int
 	m := versionRE.FindStringSubmatch(v)
 	if m == nil {
 		return n, false
 	}
 	for i := range n {
+		if m[i+1] == "" {
+			continue
+		}
 		n[i], _ = strconv.Atoi(m[i+1])
+		if n[i] > 65535 {
+			return [4]int{}, false
+		}
 	}
 	return n, true
 }
-func newer(a, b [3]int) bool {
+func newer(a, b [4]int) bool {
 	for i := range a {
 		if a[i] != b[i] {
 			return a[i] > b[i]
@@ -89,6 +98,29 @@ func request(ctx context.Context, c *http.Client, target string) (*http.Response
 	r.Header.Set("Accept", "application/vnd.github+json")
 	return c.Do(r)
 }
+
+// Only return fixed, privacy-safe diagnostics, never the underlying URL,
+// proxy address, certificate subject, or arbitrary response body.
+func connectionError(err error) error {
+	var dns *net.DNSError
+	var netErr net.Error
+	var cert *tls.CertificateVerificationError
+	var authority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	var hostname x509.HostnameError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("GitHub не ответил вовремя. Проверьте интернет и повторите проверку.")
+	case errors.As(err, &dns):
+		return errors.New("Не удалось разрешить адрес GitHub (DNS). Проверьте сетевое подключение.")
+	case errors.As(err, &cert) || errors.As(err, &authority) || errors.As(err, &invalid) || errors.As(err, &hostname):
+		return errors.New("Не удалось проверить TLS-сертификат GitHub. Проверьте дату Windows и настройки сети; защита не отключена.")
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return errors.New("Истекло время подключения к GitHub.")
+	default:
+		return errors.New("Нет подключения к GitHub. Проверьте интернет, прокси или ограничения сети. Локальные функции работают.")
+	}
+}
 func Check(ctx context.Context, c *http.Client, current string) (Offer, error) {
 	now, ok := version(current)
 	if !ok {
@@ -96,11 +128,14 @@ func Check(ctx context.Context, c *http.Client, current string) (Offer, error) {
 	}
 	r, e := request(ctx, c, endpoint)
 	if e != nil {
-		return Offer{}, errors.New("GitHub недоступен. Локальные функции работают без сети")
+		return Offer{}, connectionError(e)
 	}
 	defer r.Body.Close()
 	if r.StatusCode == 404 {
-		return Offer{}, errors.New("Публичный релиз пока отсутствует или недоступен")
+		return Offer{}, errors.New("GitHub ответил HTTP 404: публичный релиз отсутствует или репозиторий закрыт. В закрытом репозитории скачайте установщик вручную после входа в GitHub.")
+	}
+	if r.StatusCode == 403 || r.StatusCode == 429 {
+		return Offer{}, fmt.Errorf("GitHub ограничил запрос (HTTP %d). Попробуйте позже; локальные функции работают.", r.StatusCode)
 	}
 	if r.StatusCode != 200 {
 		return Offer{}, fmt.Errorf("Не удалось проверить релиз GitHub (HTTP %d)", r.StatusCode)

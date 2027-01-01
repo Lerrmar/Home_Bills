@@ -2,7 +2,7 @@ param([string]$Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-    $version = [regex]::Match((Get-Content internal/domain/preferences.go -Raw), 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
+    $version = [regex]::Match((Get-Content internal/domain/preferences.go -Raw), 'const Version = "([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)"').Groups[1].Value
     if (!$version) { throw 'Invalid version' }
     if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag/version mismatch' }
     if (!(Test-Path $Iscc)) { throw 'Inno Setup 6 compiler required' }

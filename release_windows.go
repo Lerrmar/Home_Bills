@@ -24,10 +24,12 @@ func (d *Desktop) CheckUpdate() (update.Offer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	o, e := update.Check(ctx, update.Client(), domain.Version)
-	if e == nil {
-		d.offer = o
+	if e != nil {
+		// Check returns only sanitized, user-facing messages. Preserve them across Wails.
+		return update.Offer{Message: e.Error()}, nil
 	}
-	return o, e
+	d.offer = o
+	return o, nil
 }
 
 func (d *Desktop) DownloadUpdate() (string, error) {

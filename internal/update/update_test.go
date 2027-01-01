@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -90,5 +93,80 @@ func TestRedirectPolicy(t *testing.T) {
 	r, _ := http.NewRequest("GET", "https://release-assets.githubusercontent.com/a", nil)
 	if c.CheckRedirect(r, []*http.Request{asset}) != nil || c.CheckRedirect(r, []*http.Request{api}) == nil {
 		t.Fatal("redirect policy")
+	}
+}
+
+func TestVersionCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		current, candidate string
+		ok, available      bool
+	}{
+		{"0.9.13", "v0.9.13.1", true, true},
+		{"0.9.13.1", "v0.9.13", true, false},
+		{"0.9.13.1", "v0.9.14", true, true},
+		{"0.9.13", "v0.9.13.0", true, false},
+		{"0.9.13", "v0.9.13.01", false, false},
+		{"0.9.13", "v0.9.13.65536", false, false},
+		{"0.9.13", "v0.9.13.1.1", false, false},
+		{"0.9.13", "v0.9.13.1-rc1", false, false},
+	} {
+		c := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			return response(200, fixture(tc.candidate, "", "", "", "", 0, false, false)), nil
+		})}
+		o, e := Check(context.Background(), c, tc.current)
+		if (e == nil) != tc.ok || o.Available != tc.available {
+			t.Fatalf("%+v: %+v %v", tc, o, e)
+		}
+	}
+}
+func TestPrivacySafeDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		err      error
+		expected string
+	}{
+		{context.DeadlineExceeded, "вовремя"},
+		{&net.DNSError{Name: "private-proxy.example", Err: "secret"}, "DNS"},
+		{x509.UnknownAuthorityError{}, "TLS"},
+		{errors.New("secret-private-proxy"), "Нет подключения"},
+	} {
+		c := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) { return nil, tc.err })}
+		_, e := Check(context.Background(), c, "0.9.13")
+		if e == nil || !strings.Contains(e.Error(), tc.expected) || strings.Contains(e.Error(), "secret") || strings.Contains(e.Error(), "private-proxy") {
+			t.Fatal(e)
+		}
+	}
+	c := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) { return response(404, "private payload"), nil })}
+	_, e := Check(context.Background(), c, "0.9.13")
+	if e == nil || !strings.Contains(e.Error(), "HTTP 404") || !strings.Contains(e.Error(), "закрыт") || strings.Contains(e.Error(), "private payload") {
+		t.Fatal(e)
+	}
+}
+
+func TestFourComponentAsset(t *testing.T) {
+	data := "synthetic release installer"
+	name := "HomeBills-0.9.13.1-setup-win64.exe"
+	target := releaseBase + "v0.9.13.1/" + name
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data)))
+	c := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Fatal("unexpected credential")
+		}
+		switch r.URL.String() {
+		case endpoint:
+			return response(200, fixture("v0.9.13.1", name, target, digest, "uploaded", len(data), false, false)), nil
+		case target:
+			return response(200, data), nil
+		default:
+			t.Fatal("unexpected URL")
+			return nil, nil
+		}
+	})}
+	o, e := Check(context.Background(), c, "0.9.13")
+	if e != nil || !o.Downloadable || o.Filename() != name {
+		t.Fatal(o, e)
+	}
+	var b bytes.Buffer
+	if e = Download(context.Background(), c, o, &b); e != nil || b.String() != data {
+		t.Fatal(e)
 	}
 }

@@ -3,7 +3,9 @@ import struct as s, pathlib, re
 root=pathlib.Path(__file__).resolve().parents[1]
 p=lambda f,*v:s.pack('<'+f,*v)
 version=re.search(r'const Version = "([0-9.]+)"',(root/'internal/domain/preferences.go').read_text(encoding="utf-8"))[1]
-nums=[int(x) for x in version.split('.')]+[0]
+nums=[int(x) for x in version.split('.')]
+if len(nums) not in (3,4) or any(not 0 <= n <= 65535 for n in nums): raise ValueError('Invalid Windows version')
+nums += [0]*(4-len(nums))
 def align(b): return b+b'\0'*(-len(b)%4)
 def block(key,value=b'',children=b'',text=False):
     key=(key+'\0').encode('utf-16le')

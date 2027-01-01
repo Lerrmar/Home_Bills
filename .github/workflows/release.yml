@@ -29,7 +29,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $version = [regex]::Match((Get-Content internal/domain/preferences.go -Raw), 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
+          $version = [regex]::Match((Get-Content internal/domain/preferences.go -Raw), 'const Version = "([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)"').Groups[1].Value
           if (!$version) { throw 'Invalid release version' }
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Inno Setup
@@ -46,7 +46,29 @@ jobs:
         run: ./packaging/release.ps1
       - name: Native smoke (isolated installation, no app launch)
         shell: pwsh
-        run: ./packaging/smoke.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HB_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ($env:HB_VERSION -eq '0.9.13.1') {
+            # Read-only CI credentials are never included in the application.
+            $oldTag = 'v0.9.13'
+            $oldFile = 'HomeBills-0.9.13-setup-win64.exe'
+            $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$oldTag"
+            if ($LASTEXITCODE) { throw 'Previous published release unavailable' }
+            $old = $json | ConvertFrom-Json
+            $asset = @($old.assets | Where-Object { $_.name -eq $oldFile -and $_.state -eq 'uploaded' })
+            if ($old.draft -or $asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Invalid prior release' }
+            $dir = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'HomeBills-previous')
+            gh release download $oldTag --repo "$env:GITHUB_REPOSITORY" --pattern $oldFile --dir $dir.FullName
+            if ($LASTEXITCODE) { throw 'Previous installer download failed' }
+            $previous = Get-Item (Join-Path $dir.FullName $oldFile)
+            $digest = "sha256:$((Get-FileHash $previous.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+            if ($previous.Length -ne $asset[0].size -or $digest -ne $asset[0].digest) { throw 'Previous installer digest mismatch' }
+            ./packaging/smoke.ps1 -PreviousSetup $previous.FullName -PreviousVersion '0.9.13'
+          } else {
+            ./packaging/smoke.ps1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: HomeBills-win64
@@ -72,7 +94,7 @@ jobs:
         run: |
           $files = @(Get-ChildItem dist -File | Select-Object -ExpandProperty FullName)
           if ($files.Count -ne 3) { throw 'Unexpected release contents' }
-          if ($env:HB_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          if ($env:HB_VERSION -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') { throw 'Invalid version' }
           $tag = "v$env:HB_VERSION"
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne $tag) { throw 'Tag/version mismatch' }
@@ -96,5 +118,6 @@ jobs:
           }
           gh release edit $tag --repo "$env:GITHUB_REPOSITORY" --draft=false --latest
           if ($LASTEXITCODE) { throw 'Release publication failed' }
-          gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
-          if ($LASTEXITCODE) { throw 'Release verification failed' }
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
+          if ($LASTEXITCODE -or $latest -ne $tag) { throw 'Release verification failed' }
+          Write-Output "Published latest: $latest"
