@@ -19,7 +19,8 @@ Go/Wails/SQLite; интерфейс TypeScript, локальный WebView2.
 | Аналитика и XLSX | `internal/analytics/` |
 | HTML, навигация, настройки, автоимпорт | `frontend/src/index.html`, `main.ts`, `ui-state.ts` |
 | Архив, сверка, платежи, справочники | `frontend/src/documents.ts`, `archive-model.ts`, `extract.ts`, `catalog.ts` |
-| Статистика, счётчики, уведомления | `frontend/src/analytics.ts`, `meters.ts`, `notifications.ts` |
+| Группы и пагинация больших списков | `frontend/src/group-model.ts`, `group-list.ts` (12 заголовков, одна раскрытая группа) |
+| Статистика, счётчики, уведомления | `frontend/src/analytics.ts`, `meters.ts`, `meter-model.ts`, `notifications.ts` |
 | Стиль, Квитантик, анимации | `frontend/src/appearance.ts`, `paper.css`, `style.css`, `kvitan.webp` |
 | Сборка, иконка, установщик, smoke | `build.ps1`, `packaging/`, `wails.json` |
 | CI и конфиденциальность | `.github/workflows/release.yml`, `.githooks/`, `scripts/privacy_guard.py` |

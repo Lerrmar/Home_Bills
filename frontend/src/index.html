@@ -77,7 +77,7 @@
             <label>Год<select id="document-year"></select></label>
             <label>Месяц<select id="document-month"><option value="">Все месяцы</option></select></label>
             <label>Статус<select id="document-status"><option value="">Все статусы</option><option value="unpaid">Не отмечено</option><option value="partial">Частично отмечено</option><option value="paid">Оплата отмечена</option><option value="zero">Нет суммы к оплате</option><option value="review">Не подтверждено</option><option value="version">Не выбрана версия</option></select></label>
-            <label>Сортировка<select id="document-sort"><option value="import">Дата импорта ↓</option><option value="period-desc">Период ↓</option><option value="period-asc">Период ↑</option><option value="accrued">Начисления ↓</option><option value="provider">Поставщик А–Я</option></select></label>
+            <label>Сортировка<select id="document-sort"><option value="import">Дата импорта в группе ↓</option><option value="period-desc">Месяцы ↓</option><option value="period-asc">Месяцы ↑</option><option value="accrued">Начисления в группе ↓</option><option value="provider">Поставщик в группе А–Я</option></select></label>
             <button type="button" class="secondary" id="archive-reset">Сбросить фильтры</button>
           </div><div class="document-filters archive-tools">
             <button type="button" class="secondary" id="recognize-all">Распознать новые / QR</button>
@@ -87,7 +87,6 @@
           </div>
           <div class="scope-bar archive-scope" id="archive-target" hidden><span id="archive-target-text" aria-live="polite"></span><button type="button" class="secondary" id="archive-clear">Вернуть фильтры</button></div>
           <div id="document-list" class="catalog-list" tabindex="-1"></div>
-          <div id="archive-pager" class="document-filters" hidden><button type="button" class="secondary" id="archive-previous">Назад</button><span id="archive-page-label" aria-live="polite"></span><button type="button" class="secondary" id="archive-next">Далее</button></div>
         </section>
       </section>
       <dialog id="qr-dialog" aria-labelledby="qr-title"><h2 id="qr-title">QR из квитанции</h2><p id="large-qr-details"></p><img id="large-qr" alt="Исходный платёжный QR"><p class="muted">Перед оплатой сверьте реквизиты и сумму в банковском приложении.</p><div class="dialog-actions"><button class="secondary" id="large-qr-close">Закрыть</button></div></dialog>
@@ -127,11 +126,10 @@
           <div class="document-filters">
             <label>Объект<select id="payment-property"></select></label>
             <label>Поставщик<select id="payment-provider"></select></label>
-            <label>Месяц счёта<input id="payment-period-filter" type="month"></label>
+            <label>Месяц счёта<input id="payment-period-filter" type="month"></label><label>Группировка<select id="payment-group-by"><option value="period">Расчётный период</option><option value="date">Дата оплаты</option></select></label><button type="button" class="secondary" id="payment-reset">Сбросить фильтры</button>
             <label><input id="payment-show-void" type="checkbox"> Показать отменённые</label>
           </div>
           <div id="payments-list" class="catalog-list" tabindex="-1"></div>
-          <div id="payment-pager" class="document-filters" hidden><button type="button" class="secondary" id="payment-previous">Назад</button><span id="payment-page-label" aria-live="polite"></span><button type="button" class="secondary" id="payment-next">Далее</button></div>
         </section>
       </section>
       <dialog id="payment-dialog" aria-labelledby="payment-title">
@@ -195,7 +193,7 @@
       <section id="analytics" class="page" hidden aria-labelledby="page-title">
         <section class="panel settings-panel stats-filter"><form id="stats-form">
           <div class="stats-fields"><label class="field">С месяца<input id="stats-from" type="month" min="0001-01" max="9998-12" required></label><label class="field">По месяц<input id="stats-to" type="month" min="0001-01" max="9998-12" required></label><label class="field">Объект<select id="stats-property"></select></label><label class="field">Поставщик<select id="stats-provider"></select></label><label class="field">Лицевой счёт<select id="stats-account"></select></label></div>
-          <div class="stats-actions"><button type="submit" class="action" id="stats-run">Построить отчёт</button><button type="button" class="secondary" id="stats-export" disabled>Excel (.xlsx)</button><span id="stats-status" role="status" class="muted"></span></div>
+          <div class="stats-actions"><button type="submit" class="action" id="stats-run">Построить отчёт</button><button type="button" class="secondary" id="stats-reset">Сбросить фильтры</button><button type="button" class="secondary" id="stats-export" disabled>Excel (.xlsx)</button><span id="stats-status" role="status" class="muted"></span></div>
         </form></section>
         <div class="metrics stats-metrics"><article class="metric"><span>Известные начисления</span><strong id="stats-accrued">—</strong><small id="stats-coverage">Нет данных</small></article><article class="metric"><span>Записанные оплаты</span><strong id="stats-paid">—</strong><small>За выбранные расчётные периоды</small></article><article class="metric primary"><span>Оценка следующего месяца</span><strong id="stats-forecast">—</strong><small id="stats-forecast-note">От 3 известных месяцев по ЛС</small></article></div>
         <p id="stats-note" class="summary-warning muted">Начисления не равны сумме к оплате с долгами. Неизвестные суммы не считаются нулём. Оплаты не проверяются поставщиками.</p>
@@ -204,12 +202,12 @@
         <section class="panel"><div class="panel-head"><h2>Расходы по группам</h2><label class="field inline-field">Группировка<select id="stats-group"><option value="properties">Объекты</option><option value="providers">Поставщики</option><option value="services">Услуги (по названию ЛС)</option></select></label></div><div class="stats-chart-wrap"><canvas id="stats-group-chart" role="img" aria-label="Начисления и оплаты по группам; полные данные в таблице"></canvas></div><div id="stats-groups" class="stats-table-wrap"></div></section>
         <section class="panel"><div class="panel-head"><h2>Сравнение последнего выбранного месяца</h2></div><div id="stats-comparisons" class="catalog-list"></div></section>
         <section class="panel"><div class="panel-head"><h2>Необычный рост начислений</h2></div><p class="stats-explain muted">Рост от 30% и 300 ₽ к медиане 3–6 предыдущих непрерывных известных месяцев. Это повод проверить PDF, а не утверждение об ошибке.</p><div id="stats-anomalies" class="catalog-list"></div></section>
-        <section class="panel"><div class="panel-head"><h2>Детализация по лицевым счетам</h2></div><div id="stats-detail" class="stats-table-wrap"></div><button id="stats-more" class="secondary stats-more" hidden>Показать ещё</button></section>
+        <section class="panel"><div class="panel-head"><h2>Детализация по лицевым счетам</h2></div><div id="stats-detail"></div></section>
       </section>
       <section id="meters" class="page" hidden aria-labelledby="page-title">
         <section class="panel"><div class="panel-head"><div><h2>Показания из PDF</h2><p id="meter-summary" class="muted"></p></div><button id="meter-scan" class="action">Проверить архив</button></div><p class="stats-explain muted">Только явно указанные индивидуальные показания из PDF. «—» означает, что значение отсутствует. Общедомовые приборы исключены.</p><p id="meter-status" class="stats-explain" role="status"></p></section>
-        <section class="panel"><div class="panel-head"><h2>Расход по месяцам</h2><select id="meter-select" aria-label="Прибор"></select></div><div id="meter-bars" class="meter-bars"></div></section>
-        <section class="panel"><div class="panel-head"><h2>История показаний</h2></div><div id="meter-table" class="stats-table-wrap"></div></section>
+        <section class="panel"><div class="panel-head"><h2>Расход по месяцам</h2></div><div class="document-filters"><label>Объект<select id="meter-property"></select></label><label>Ресурс<select id="meter-resource"></select></label><label>Прибор<select id="meter-select"></select></label><label>Год<select id="meter-year"></select></label><button class="secondary" id="meter-reset">Сбросить фильтры</button></div><div id="meter-bars" class="meter-bars"></div></section>
+        <section class="panel"><div class="panel-head"><h2>История показаний</h2></div><div id="meter-table"></div></section>
       </section>
       <section id="settings" class="page" hidden aria-labelledby="page-title">
         <nav class="settings-jumps" aria-label="Быстрые переходы в настройках"><button class="secondary" data-settings-target="settings-about">О программе</button><button class="secondary" data-settings-target="settings-watch">Автоимпорт</button><button class="secondary" data-settings-target="settings-theme">Оформление</button><button class="secondary" data-settings-target="settings-background">Фоновая работа</button><button class="secondary" data-settings-target="settings-backup">Резервирование</button><button class="secondary" data-settings-target="settings-integrity">Проверка базы</button></nav>

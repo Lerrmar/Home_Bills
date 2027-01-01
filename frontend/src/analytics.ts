@@ -1,3 +1,6 @@
+import {GroupList} from './group-list.js';
+import {groupRows} from './group-model.js';
+import {restoreFields,saveFields} from './ui-state.js';
 import type {CatalogService,Catalog} from './catalog.js';
 export type Filter={from:string;to:string;property:number;provider:number;account:number};
 type Totals={accrued:number|null;paid:number;positiveAccrued:number;negativeAccrued:number;coveredPaid:number;known:number;unknown:number};
@@ -11,12 +14,15 @@ const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;};
 const money=(n:number|null)=>n===null?'—':(n/100).toLocaleString('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:2});
 const month=(d:Date)=>d.getFullYear().toString().padStart(4,'0')+'-'+String(d.getMonth()+1).padStart(2,'0');
-let get:()=>AnalyticsService|undefined,exporter:(f:Filter)=>Promise<boolean>,report:Report|undefined,cat:Catalog|undefined,loading=false,dirty=true,serial=0,limit=100,exporting=false;
+let get:()=>AnalyticsService|undefined,exporter:(f:Filter)=>Promise<boolean>,report:Report|undefined,cat:Catalog|undefined,loading=false,dirty=true,serial=0,exporting=false;
+const detailGroups=new GroupList<Row>('stats-detail');
+const statsFields=['stats-from','stats-to','stats-property','stats-provider','stats-account','stats-group'] as const;
+let restoreStats=true;
 export const analyticsBusy=()=>exporting;
 function filter():Filter{return {from:el<HTMLInputElement>('stats-from').value,to:el<HTMLInputElement>('stats-to').value,property:Number(el<HTMLSelectElement>('stats-property').value),provider:Number(el<HTMLSelectElement>('stats-provider').value),account:Number(el<HTMLSelectElement>('stats-account').value)}}
 function options(id:string,items:{id:number;label:string}[]){const sel=el<HTMLSelectElement>(id),old=sel.value;const opt=node('option','Все');opt.value='0';sel.replaceChildren(opt);for(const item of items){const o=node('option',item.label);o.value=String(item.id);sel.append(o)}if([...sel.options].some(o=>o.value===old))sel.value=old;}
 function renderAccounts(){if(!cat)return;const f=filter();options('stats-account',cat.accounts.filter(a=>(!f.property||a.propertyId===f.property)&&(!f.provider||a.providerId===f.provider)).map(a=>({id:a.id,label:[cat?.properties.find(p=>p.id===a.propertyId)?.name,cat?.providers.find(p=>p.id===a.providerId)?.name,'ЛС '+a.number,a.label,!a.active?'(архив)':''].filter(Boolean).join(' · ')})))}
-function table(container:string,headers:string[],rows:string[][]){const wrap=el(container);wrap.replaceChildren();if(!rows.length){wrap.append(node('p','Нет данных по выборке.','list-empty'));return}const t=node('table','','stats-table'),head=node('thead'),hr=node('tr');for(const h of headers){const th=node('th',h);th.scope='col';hr.append(th)}head.append(hr);t.append(head);const body=node('tbody');for(const r of rows){const tr=node('tr');for(const v of r)tr.append(node('td',v));body.append(tr)}t.append(body);wrap.append(t)}
+function table(container:string|HTMLElement,headers:string[],rows:string[][]){const wrap=typeof container==='string'?el(container):container;wrap.replaceChildren();if(!rows.length){wrap.append(node('p','Нет данных по выборке.','list-empty'));return}const t=node('table','','stats-table'),head=node('thead'),hr=node('tr');for(const h of headers){const th=node('th',h);th.scope='col';hr.append(th)}head.append(hr);t.append(head);const body=node('tbody');for(const r of rows){const tr=node('tr');for(const v of r)tr.append(node('td',v));body.append(tr)}t.append(body);wrap.append(t)}
 function groups(id:string,gs:Group[]){table(id,['Группа','Начислено','Оплачено за период','Оплаты вне столбика','Известно / неизвестно'],gs.map(g=>[g.name,money(g.accrued),money(g.paid),money(g.paid-g.coveredPaid),g.known+' / '+g.unknown]));}
 // A single bar shows known positive charges; filling is capped per LS/period
 // by the backend. Negative adjustments and payments outside the fill are separate.
@@ -72,7 +78,12 @@ function drawGroup(){
   if(g.paid>g.coveredPaid)diamond(ctx,x(g.paid),y+10,colors.extra);
  }
 }
-function rows(){if(!report)return;table('stats-detail',['Месяц','Объект / поставщик / ЛС','Статус','Начислено','К оплате по PDF','Оплачено за период'],report.rows.slice(0,limit).map(r=>[r.period,[r.property,r.provider,'ЛС '+r.number,r.service].join(' · '),r.status,money(r.accrued),money(r.payable),money(r.paidFor)]));el('stats-more').hidden=report.rows.length<=limit;}
+function rows(){
+ if(!report)return;
+ const accounts=new Map(cat?.accounts.map(a=>[a.id,a])),properties=new Map(cat?.properties.map(p=>[p.id,p]));
+ const groups=groupRows(report.rows,r=>{const a=accounts.get(r.account),p=a&&properties.get(a.propertyId);return {key:String(r.account),section:p?.name||r.property||'Объект не указан',label:[r.provider,'ЛС '+r.number,r.service].filter(Boolean).join(' · ')}},(a,b)=>a.section.localeCompare(b.section,'ru')||a.label.localeCompare(b.label,'ru')||a.key.localeCompare(b.key));
+ detailGroups.render(el('stats-detail'),{groups,empty:'Нет данных по выборке.',summary:g=>g.rows.length+' периодов · Начислено (известно): '+money(g.rows.some(r=>r.accrued!==null)?g.rows.reduce((n,r)=>n+(r.accrued??0),0):null)+' · Оплачено: '+money(g.rows.reduce((n,r)=>n+r.paidFor,0)),render:(items,target)=>{target.classList.add('stats-table-wrap');table(target,['Месяц','Статус','Начислено','К оплате по PDF','Оплачено за период'],items.map(r=>[r.period,r.status,money(r.accrued),money(r.payable),money(r.paidFor)]))}});
+}
 function render(){
  if(!report)return;el('stats-note').textContent='Оплаченная часть ограничена начислением каждого ЛС за период. Ромб — общая сумма оплат, если часть не помещается в начисления или начисление неизвестно. Это не подтверждённая переплата или долг поставщика. Не складывайте суммы к оплате разных месяцев: они могут включать один перенесённый долг. Отрицательные перерасчёты показаны отдельно.'+(report.unassigned?' · В архиве без ЛС/периода: '+report.unassigned+' PDF (по всем объектам).':'');el('stats-accrued').textContent=money(report.total.accrued);el('stats-paid').textContent=money(report.total.paid);el('stats-coverage').textContent=report.total.known+' известных · '+report.total.unknown+' неизвестных ЛС-месяцев';
  el('stats-forecast').textContent=money(report.forecast.amount);el('stats-forecast-note').textContent=report.forecast.period+' · '+report.forecast.covered+' из '+report.forecast.total+' действующих ЛС'+(report.forecast.covered<report.forecast.total?' · неполная оценка':'');
@@ -84,16 +95,18 @@ export async function refreshAnalytics(){
  if(!get?.()||el('analytics').hidden)return;
  if(loading){dirty=true;return}
  loading=true;const id=++serial;el('stats-status').textContent='Расчёт…';el<HTMLButtonElement>('stats-export').disabled=true;
- try{cat=await get()!.GetCatalog();options('stats-property',cat.properties.map(p=>({id:p.id,label:p.name+(!p.active?' (архив)':'')})));options('stats-provider',cat.providers.map(p=>({id:p.id,label:p.name+(!p.active?' (архив)':'')})));renderAccounts();const f=filter();dirty=false;const data=await get()!.GetAnalytics(f);if(id!==serial)return;report=data;limit=100;render();el('stats-status').textContent=dirty?'Данные изменились — обновите отчёт.':'Отчёт обновлён';el<HTMLButtonElement>('stats-export').disabled=dirty||exporting}
- catch(e){report=undefined;el('stats-status').textContent=typeof e==='string'?e:'Не удалось построить отчёт';for(const id of ['stats-accrued','stats-paid','stats-forecast'])el(id).textContent='—';el('stats-coverage').textContent='Нет данных';el('stats-forecast-note').textContent='Нет данных';for(const id of ['stats-months','stats-years','stats-groups','stats-comparisons','stats-anomalies','stats-detail'])el(id).replaceChildren();for(const id of ['stats-chart','stats-group-chart'])el<HTMLCanvasElement>(id).getContext('2d')?.clearRect(0,0,10000,10000);el('stats-more').hidden=true}
+ try{const nextCatalog=await get()!.GetCatalog();if(id!==serial)return;cat=nextCatalog;options('stats-property',cat.properties.map(p=>({id:p.id,label:p.name+(!p.active?' (архив)':'')})));options('stats-provider',cat.providers.map(p=>({id:p.id,label:p.name+(!p.active?' (архив)':'')})));if(restoreStats){restoreFields(['stats-property','stats-provider']);renderAccounts();restoreFields(['stats-account','stats-group']);restoreStats=false;}else renderAccounts();const f=filter();dirty=false;const data=await get()!.GetAnalytics(f);if(id!==serial)return;report=data;render();el('stats-status').textContent=dirty?'Данные изменились — обновите отчёт.':'Отчёт обновлён';el<HTMLButtonElement>('stats-export').disabled=dirty||exporting}
+ catch(e){if(id!==serial)return;report=undefined;el('stats-status').textContent=typeof e==='string'?e:'Не удалось построить отчёт';for(const id of ['stats-accrued','stats-paid','stats-forecast'])el(id).textContent='—';el('stats-coverage').textContent='Нет данных';el('stats-forecast-note').textContent='Нет данных';for(const id of ['stats-months','stats-years','stats-groups','stats-comparisons','stats-anomalies','stats-detail'])el(id).replaceChildren();for(const id of ['stats-chart','stats-group-chart'])el<HTMLCanvasElement>(id).getContext('2d')?.clearRect(0,0,10000,10000)}
  finally{loading=false;}
 }
 export function initAnalytics(bridge:()=>AnalyticsService|undefined,write:(f:Filter)=>Promise<boolean>){
- get=bridge;exporter=write;const now=new Date(),end=new Date(now.getFullYear(),now.getMonth(),1),start=new Date(end.getFullYear(),end.getMonth()-11,1);el<HTMLInputElement>('stats-from').value=month(start);el<HTMLInputElement>('stats-to').value=month(end);
+ get=bridge;exporter=write;const now=new Date(),end=new Date(now.getFullYear(),now.getMonth(),1),start=new Date(end.getFullYear(),end.getMonth()-11,1);el<HTMLInputElement>('stats-from').value=month(start);el<HTMLInputElement>('stats-to').value=month(end);restoreFields(['stats-from','stats-to']);
  function changed(){dirty=true;el<HTMLButtonElement>('stats-export').disabled=true;el('stats-status').textContent='Нажмите «Построить отчёт» для новых параметров.';}
  el('stats-form').addEventListener('submit',e=>{e.preventDefault();void refreshAnalytics()});
- for(const id of ['stats-from','stats-to','stats-property','stats-provider','stats-account'])el(id).addEventListener('change',()=>{if(id==='stats-property'||id==='stats-provider')renderAccounts();changed()});
- el('stats-group').onchange=()=>{if(report){groups('stats-groups',report[el<HTMLSelectElement>('stats-group').value as 'properties'|'providers'|'services']);drawGroup()}};el('stats-more').onclick=()=>{limit+=100;rows()};
+ for(const id of ['stats-from','stats-to','stats-property','stats-provider','stats-account'])el(id).addEventListener('change',()=>{if(id==='stats-property'||id==='stats-provider')renderAccounts();saveFields(statsFields);detailGroups.resetPage();changed()});
+ el('stats-group').onchange=()=>{saveFields(['stats-group']);if(report){groups('stats-groups',report[el<HTMLSelectElement>('stats-group').value as 'properties'|'providers'|'services']);drawGroup()}};
  el('stats-export').onclick=async()=>{if(!report||dirty||exporting)return;exporting=true;el<HTMLButtonElement>('stats-export').disabled=true;try{const ok=await exporter(report.filter);if(ok)el('stats-status').textContent='Excel сохранён.'}catch(e){el('stats-status').textContent=typeof e==='string'?e:'Не удалось сохранить Excel'}finally{exporting=false;el<HTMLButtonElement>('stats-export').disabled=dirty}};
+ document.addEventListener('ui-reset',()=>{serial++;restoreStats=true;report=undefined;el<HTMLInputElement>('stats-from').value=month(start);el<HTMLInputElement>('stats-to').value=month(end);for(const id of ['stats-property','stats-provider','stats-account','stats-group'])el<HTMLSelectElement>(id).selectedIndex=0;dirty=true;});
+ el('stats-reset').onclick=()=>{el<HTMLInputElement>('stats-from').value=month(start);el<HTMLInputElement>('stats-to').value=month(end);for(const id of ['stats-property','stats-provider','stats-account'])el<HTMLSelectElement>(id).selectedIndex=0;renderAccounts();saveFields(statsFields);detailGroups.resetPage();void refreshAnalytics()};
  document.addEventListener('bills-changed',()=>{dirty=true;if(!el('analytics').hidden)void refreshAnalytics();});window.addEventListener('resize',()=>{draw();drawGroup()});
 }

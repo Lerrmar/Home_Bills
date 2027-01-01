@@ -182,3 +182,35 @@ func BenchmarkPaymentCandidate(b *testing.B) {
 		}
 	})
 }
+
+func TestMeterDocumentPropertyIdentity(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p, err := s.SaveProperty(ctx, domain.Property{Name: "Synthetic property", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.SaveAccount(ctx, domain.Account{PropertyID: p, ProviderID: 1, Number: "TEST001", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := s.ImportDocument(ctx, "synthetic.pdf", demoPDF("meter-property"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	amount := int64(100)
+	if err = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p, AccountID: &a, Period: "2026-01", Amount: &amount, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveMeters(ctx, id, []recognition.MeterReading{{Resource: "ХВС", Meter: "TEST", Unit: "м³", Usage: "0"}}); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := s.MeterDocuments(ctx)
+	if err != nil || len(docs) != 1 || docs[0].PropertyID == nil || *docs[0].PropertyID != p || docs[0].AccountID == nil || *docs[0].AccountID != a || !docs[0].Selected || docs[0].Readings[0].Usage != "0" {
+		t.Fatal(docs, err)
+	}
+}
