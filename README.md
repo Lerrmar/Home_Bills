@@ -50,7 +50,7 @@ Go: `go test ./...`, `go vet ./...`, `go test -race ./...` (где поддер�
 - [Инварианты данных и безопасности](docs/INVARIANTS.md)
 - [Технический план и приёмка 1.0](docs/Home-Bills-technical-plan.md)
 - [История версий](CHANGELOG.md)
-- [Протокол аудита](docs/audit/README.md)
+- [Протокол аудита](docs/audit/README.md) · [финальный аудит кандидата и план исправлений](docs/audit/pre100-final.md)
 - [Проверка приватности и выпуск](docs/privacy-release.md)
 
 Лицензия: [Apache 2.0](LICENSE). Сторонние компоненты имеют собственные лицензии.
