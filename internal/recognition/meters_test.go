@@ -37,3 +37,17 @@ func TestCommonHouseSectionCannotReenableIndividualParser(t *testing.T) {
 		}
 	}
 }
+
+func TestMetersRejectNegatedIndividualAndGenericHeading(t *testing.T) {
+	row := "Отопление 00000000001 01.01.2030 по счетчику 01.02.2026 123"
+	for _, title := range []string{"ИПУ отсутствует", "Индивидуальный прибор учета не установлен", "Информация об индивидуальном приборе учета отсутствует", "По типу прибора", "Предыдущее показание"} {
+		for _, prefix := range []string{"", "Общедомовой прибор учета (ОДПУ)\n"} {
+			if got := ParseMeters(prefix + title + "\nПредыдущее показание\n" + row); len(got) != 0 {
+				t.Fatal(title, got)
+			}
+		}
+	}
+	if got := ParseMeters("ОДПУ\nИПУ отсутствует\nПредыдущее показание\n" + row + "\nПоказания по ИПУ\nПредыдущее показание\n" + row); len(got) != 1 || got[0].Previous != "123" {
+		t.Fatal(got)
+	}
+}

@@ -1,7 +1,7 @@
 import {initMeters,refreshMeters,metersBusy,type MeterService} from "./meters.js";
 import {initAnalytics,refreshAnalytics,analyticsBusy,type AnalyticsService} from "./analytics.js";
-import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService} from "./notifications.js";
-import {initDocuments,refreshDocuments,showDocumentPage,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService,type BackgroundSettings} from "./documents.js";
+import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService,type NoticeTarget} from "./notifications.js";
+import {initDocuments,refreshDocuments,showDocumentPage,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,setNoticeTarget,clearOverviewTarget,type WatchSettings,type Report,type DocumentService,type DesktopService,type BackgroundSettings} from "./documents.js";
 import {initCatalog, refreshCatalog, catalogBusy} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
@@ -15,8 +15,16 @@ const reset = el<HTMLButtonElement>('reset-period');
 const status = el<HTMLDivElement>('status');
 let state: AppState | undefined;
 let busy = false;
-function report(message: string, type = '') { status.textContent = message; status.className = ['status',type].filter(Boolean).join(' ');status.hidden=message.startsWith('Локальное хранилище готово')||message.startsWith('Настройки сохранены.')||message.startsWith('Сохраняем настройки'); }
-function setControls() { const disabled = busy || !state; period.disabled = disabled; themeGroup.disabled = disabled; reset.disabled = disabled; el<HTMLButtonElement>("reset-database").disabled=disabled; }
+let statusTimer=0;
+function report(message: string, type = '') {
+ window.clearTimeout(statusTimer);
+ // Keep the live region mounted, including after the visual confirmation times out.
+ status.hidden=false;status.textContent=message;
+ status.className=['status',type].filter(Boolean).join(' ');
+ if(message.startsWith('Локальное хранилище готово'))status.classList.add('status-quiet');
+ if(type==='success')statusTimer=window.setTimeout(()=>status.classList.add('status-quiet'),7000);
+}
+function setControls() { const disabled = busy || !state; period.disabled = disabled;el<HTMLButtonElement>('prev-month').disabled=disabled;el<HTMLButtonElement>('next-month').disabled=disabled; themeGroup.disabled = disabled; reset.disabled = disabled;el<HTMLButtonElement>('overview-import').disabled=disabled; el<HTMLButtonElement>("reset-database").disabled=disabled; }
 function render() {
  if (!state) return;
  const p = state.preferences;
@@ -31,8 +39,10 @@ function render() {
  setControls();refreshOverview();
 }
 const bridge = () => window.go?.app?.Service;
+let activePage='overview',navigationEpoch=0;
 function switchPage(page: string) {
  if (!['overview','settings','catalog','documents','payments','notifications','analytics','meters'].includes(page)) return;
+ const changed=activePage!==page;activePage=page;navigationEpoch++;
  for (const id of ['overview','settings','catalog','documents','payments','notifications','analytics','meters']) el(id).hidden = id !== page;
  el('month-tools').hidden=page!=='overview';
  if(page==='settings')void loadBackground();
@@ -46,21 +56,43 @@ function switchPage(page: string) {
   const active = button.dataset.page === page; button.classList.toggle('active',active);
   if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
  });
+ if(changed){window.scrollTo(0,0);el('page-title').focus({preventScroll:true});}
 }
-async function save(p: Preferences) {
- if (!state || busy) return;
- const service = bridge(); if (!service) { render(); report('Локальное приложение недоступно.', 'error'); return; }
+async function save(p: Preferences):Promise<boolean> {
+ if (!state || busy) return false;
+ const service = bridge(); if (!service) { render(); report('Локальное приложение недоступно.', 'error'); return false; }
  busy = true; setControls(); report('Сохраняем настройки…');
- try { state.preferences = await service.SavePreferences(p); report('Настройки сохранены. Данные хранятся локально.','success'); }
- catch { report('Не удалось сохранить настройки. Предыдущие значения сохранены в интерфейсе.','error'); }
+ try { state.preferences = await service.SavePreferences(p); report('Настройки сохранены. Данные хранятся локально.','success');return true; }
+ catch { report('Не удалось сохранить настройки. Предыдущие значения сохранены в интерфейсе.','error');return false; }
  finally { busy = false; render(); }
 }
-period.addEventListener('change',()=> { if (state) void save({...state.preferences,period:period.value}); });
+period.addEventListener('change',()=> { if (state&&!busy){clearOverviewTarget();void save({...state.preferences,period:period.value});} });
+let openingNotice=false;
+async function openNotice(target:NoticeTarget){
+ if(openingNotice)return;
+ if(!state||workActive()){report('Дождитесь завершения текущей операции.','error');return;}
+ openingNotice=true;
+ try{
+ const epoch=navigationEpoch;
+ try{await refreshDocuments();}catch{report('Не удалось открыть выбранное уведомление. Повторите проверку.','error');return;}
+ if(epoch!==navigationEpoch)return;
+ if(workActive()){report('Дождитесь завершения текущей операции и откройте уведомление снова.','error');return;}
+ if(target.page==='overview'&&period.value!==target.period){
+  if(!await save({...state.preferences,period:target.period})||epoch!==navigationEpoch)return;
+ }
+ setNoticeTarget(target);switchPage(target.page);
+ }finally{openingNotice=false;}
+}
 for (const input of document.querySelectorAll<HTMLInputElement>('input[name=theme]')) input.addEventListener('change',()=>{ if (state && input.checked) void save({...state.preferences,theme:input.value as Theme}); });
-reset.addEventListener('click',()=> { if (state) void save({...state.preferences,period:''}); });
+reset.addEventListener('click',()=> { if (state){clearOverviewTarget();void save({...state.preferences,period:''});} });
 for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) button.addEventListener('click',()=>switchPage(button.dataset.page ?? ''));
 el('import-watch-settings').addEventListener('click',()=>switchPage('settings'));
-el('overview-import').onclick=()=>{if(!workActive()){switchPage('documents');el('import-files').click()}};
+const overviewImport=(folder=false)=>{if(!workActive()){switchPage('documents');el(folder?'import-folder':'import-files').click()}};
+el('overview-import').onclick=()=>overviewImport();
+document.addEventListener('overview-import',e=>overviewImport((e as CustomEvent<boolean>).detail));
+for(const button of document.querySelectorAll<HTMLButtonElement>('[data-settings-target]'))button.onclick=()=>{
+ const section=el(button.dataset.settingsTarget!);section.scrollIntoView({block:'start'});section.querySelector<HTMLElement>('h2')?.focus({preventScroll:true});
+};
 for(const [id,delta] of [['prev-month',-1],['next-month',1]] as const)el(id).onclick=()=>{
  if(!state||busy||period.disabled)return;
  const date=new Date(period.value+'-01T12:00:00');date.setMonth(date.getMonth()+delta);
@@ -103,7 +135,7 @@ function scheduleWatch(delay=watch.intervalSeconds*1000,followup=false){
 }
 async function pollWatch(followup=false){
  if(!watchReady||!watch.enabled)return;
- if(workActive()||document.querySelector('dialog[open]')){scheduleWatch();return;}
+ if(openingNotice||workActive()||document.querySelector('dialog[open]')){scheduleWatch();return;}
  watchBusy=true;renderWatch();
  let waiting=0;
  try{await processWatched(async()=>{const result=await bridge()!.ScanWatchFolder();waiting=result.waiting;return result;},watchStatus);}
@@ -170,6 +202,6 @@ el('bg-save').onclick=async()=>{if(!bg||workActive())return;const p={...bg};for(
 el('check-integrity').onclick=async()=>{if(workActive()||!bridge())return;busy=true;setControls();const b=el<HTMLButtonElement>('check-integrity');b.disabled=true;el('integrity-status').textContent='Проверяем SQLite…';try{await bridge()!.CheckIntegrity();el('integrity-status').textContent='Целостность SQLite и связей подтверждена.';}catch{el('integrity-status').textContent='Проверка не пройдена или прервана. Не сбрасывайте базу; сохраните существующие копии.';}finally{busy=false;b.disabled=false;setControls();}};
 initMeters(bridge,workActive);
 initAnalytics(bridge,f=>window.go!.main!.Desktop!.ExportAnalytics(f));
-initNotifications(bridge,report);
+initNotifications(bridge,report,target=>void openNotice(target));
 void start();
 export {};

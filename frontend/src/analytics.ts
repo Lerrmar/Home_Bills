@@ -17,12 +17,12 @@ function filter():Filter{return {from:el<HTMLInputElement>('stats-from').value,t
 function options(id:string,items:{id:number;label:string}[]){const sel=el<HTMLSelectElement>(id),old=sel.value;const opt=node('option','Все');opt.value='0';sel.replaceChildren(opt);for(const item of items){const o=node('option',item.label);o.value=String(item.id);sel.append(o)}if([...sel.options].some(o=>o.value===old))sel.value=old;}
 function renderAccounts(){if(!cat)return;const f=filter();options('stats-account',cat.accounts.filter(a=>(!f.property||a.propertyId===f.property)&&(!f.provider||a.providerId===f.provider)).map(a=>({id:a.id,label:[cat?.properties.find(p=>p.id===a.propertyId)?.name,cat?.providers.find(p=>p.id===a.providerId)?.name,'ЛС '+a.number,a.label,!a.active?'(архив)':''].filter(Boolean).join(' · ')})))}
 function table(container:string,headers:string[],rows:string[][]){const wrap=el(container);wrap.replaceChildren();if(!rows.length){wrap.append(node('p','Нет данных по выборке.','list-empty'));return}const t=node('table','','stats-table'),head=node('thead'),hr=node('tr');for(const h of headers){const th=node('th',h);th.scope='col';hr.append(th)}head.append(hr);t.append(head);const body=node('tbody');for(const r of rows){const tr=node('tr');for(const v of r)tr.append(node('td',v));body.append(tr)}t.append(body);wrap.append(t)}
-function groups(id:string,gs:Group[]){table(id,['Группа','Начислено','Оплачено за период','Вне закраски','Известно / неизвестно'],gs.map(g=>[g.name,money(g.accrued),money(g.paid),money(g.paid-g.coveredPaid),g.known+' / '+g.unknown]));}
+function groups(id:string,gs:Group[]){table(id,['Группа','Начислено','Оплачено за период','Оплаты вне столбика','Известно / неизвестно'],gs.map(g=>[g.name,money(g.accrued),money(g.paid),money(g.paid-g.coveredPaid),g.known+' / '+g.unknown]));}
 // A single bar shows known positive charges; filling is capped per LS/period
 // by the backend. Negative adjustments and payments outside the fill are separate.
 function chartColors(){
  const style=getComputedStyle(document.documentElement);
- return {text:style.getPropertyValue('--text').trim(),line:style.getPropertyValue('--line').trim(),charge:style.getPropertyValue('--stats-unpaid').trim(),paid:style.getPropertyValue('--accent').trim(),extra:style.getPropertyValue('--stats-extra').trim(),negative:style.getPropertyValue('--danger').trim()};
+ return {text:style.getPropertyValue('--text').trim(),line:style.getPropertyValue('--line').trim(),charge:style.getPropertyValue('--stats-unpaid').trim(),paid:style.getPropertyValue('--stats-paid').trim(),extra:style.getPropertyValue('--stats-extra').trim(),negative:style.getPropertyValue('--danger').trim()};
 }
 function diamond(ctx:CanvasRenderingContext2D,x:number,y:number,color:string,size=4){
  ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(x,y-size);ctx.lineTo(x+size,y);ctx.lineTo(x,y+size);ctx.lineTo(x-size,y);ctx.closePath();ctx.fill();
@@ -40,7 +40,13 @@ function draw(){
  ctx.textAlign='center';const step=(right-left)/Math.max(1,ms.length),bar=Math.max(1,Math.min(32,step*.55)),every=Math.max(1,Math.ceil(ms.length/Math.max(1,Math.floor((right-left)/52))));
  for(let i=0;i<ms.length;i++){
   const m=ms[i],x=left+step*(i+.5);
-  if(m.positiveAccrued>0){ctx.fillStyle=colors.charge;ctx.fillRect(x-bar/2,y(m.positiveAccrued),bar,base-y(m.positiveAccrued));if(m.coveredPaid>0){ctx.fillStyle=colors.paid;ctx.fillRect(x-bar/2,y(m.coveredPaid),bar,base-y(m.coveredPaid));}}
+  if(m.positiveAccrued>0){
+   const yy=y(m.positiveAccrued),paidY=y(m.coveredPaid);
+   ctx.fillStyle=colors.charge;ctx.fillRect(x-bar/2,yy,bar,base-yy);
+   if(m.coveredPaid>0){ctx.fillStyle=colors.paid;ctx.fillRect(x-bar/2,paidY,bar,base-paidY);}
+   ctx.strokeStyle=colors.text;ctx.strokeRect(x-bar/2,yy,bar,base-yy);
+   if(m.coveredPaid>0&&m.coveredPaid<m.positiveAccrued){ctx.beginPath();ctx.moveTo(x-bar/2,paidY);ctx.lineTo(x+bar/2,paidY);ctx.stroke();}
+  }
   if(m.negativeAccrued<0){ctx.fillStyle=colors.negative;ctx.fillRect(x-bar/2,base,bar,y(m.negativeAccrued)-base);}
   if(m.paid>m.coveredPaid)diamond(ctx,x,y(m.paid),colors.extra,Math.min(4,step*.35));
   if(i%every===0||i===ms.length-1){ctx.fillStyle=colors.text;ctx.fillText(m.name.slice(2),x,h-17)}
@@ -55,7 +61,13 @@ function drawGroup(){
  const colors=chartColors(),left=Math.min(180,w*.40),right=w-10,min=Math.min(0,...gs.map(x=>x.negativeAccrued)),max=Math.max(1,...gs.flatMap(g=>[g.positiveAccrued,g.paid])),x=(v:number)=>left+(v-min)/(max-min)*(right-left),base=x(0);
  ctx.font='12px Segoe UI';ctx.textAlign='left';ctx.strokeStyle=colors.line;ctx.beginPath();ctx.moveTo(base,0);ctx.lineTo(base,h);ctx.stroke();
  for(let i=0;i<gs.length;i++){const g=gs[i],y=8+i*38;ctx.fillStyle=colors.text;let name=g.name;while(ctx.measureText(name).width>left-8&&name.length>1)name=name.slice(0,-2)+'…';ctx.fillText(name,2,y+15);
-  if(g.positiveAccrued>0){ctx.fillStyle=colors.charge;ctx.fillRect(base,y,x(g.positiveAccrued)-base,20);if(g.coveredPaid>0){ctx.fillStyle=colors.paid;ctx.fillRect(base,y,x(g.coveredPaid)-base,20);}}
+  if(g.positiveAccrued>0){
+   const end=x(g.positiveAccrued),paidEnd=x(g.coveredPaid);
+   ctx.fillStyle=colors.charge;ctx.fillRect(base,y,end-base,20);
+   if(g.coveredPaid>0){ctx.fillStyle=colors.paid;ctx.fillRect(base,y,paidEnd-base,20);}
+   ctx.strokeStyle=colors.text;ctx.strokeRect(base,y,end-base,20);
+   if(g.coveredPaid>0&&g.coveredPaid<g.positiveAccrued){ctx.beginPath();ctx.moveTo(paidEnd,y);ctx.lineTo(paidEnd,y+20);ctx.stroke();}
+  }
   if(g.negativeAccrued<0){ctx.fillStyle=colors.negative;ctx.fillRect(x(g.negativeAccrued),y,base-x(g.negativeAccrued),20);}
   if(g.paid>g.coveredPaid)diamond(ctx,x(g.paid),y+10,colors.extra);
  }

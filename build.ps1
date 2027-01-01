@@ -5,8 +5,8 @@ try {
     try {
         npm.cmd ci --ignore-scripts
         if ($LASTEXITCODE) { throw 'npm ci failed' }
-        npm.cmd run build
-        if ($LASTEXITCODE) { throw 'Frontend build failed' }
+        npm.cmd test
+        if ($LASTEXITCODE) { throw 'Frontend build/tests failed' }
     } finally { Pop-Location }
     go test ./...
     if ($LASTEXITCODE) { throw 'Tests failed' }

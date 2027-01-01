@@ -55,6 +55,18 @@ func hasMeterWord(s, word string) bool {
 	return false
 }
 
+// Only positive individual meter headings may start a section or end an
+// ODPU block. A sentence mentioning an absent IPU is not a heading.
+func individualMeterHeading(s string) bool {
+	s = strings.TrimSuffix(s, ":")
+	switch s {
+	case "ипу", "индивидуальные приборы учета", "показания ипу", "показания по ипу", "показания индивидуальных приборов учета", "сведения об индивидуальных приборах учета":
+		return true
+	}
+	return s == "ипу предыдущее" || s == "ипу предыдущее показание" ||
+		s == "информация об индивидуальном приборе учета" || s == "информация об индивидуальном приборе учета (ипу) электрической энергии" || s == "информация об индивидуальном приборе учета электрической энергии"
+}
+
 // ParseMeters deliberately refuses generic numbers, common-house meters and
 // ambiguous tables. RTK and EPD previous values must never become current.
 func ParseMeters(text string) []MeterReading {
@@ -64,7 +76,7 @@ func ParseMeters(text string) []MeterReading {
 	}
 	sections := strings.Split(strings.ReplaceAll(text, "\u00a0", " "), "\n")
 	electric, heat, water := false, false, false
-	common := false
+	common, individual := false, false
 	waterKind := ""
 	pendingMeter, pendingKind := "", ""
 	var pendingReading MeterReading
@@ -75,30 +87,30 @@ func ParseMeters(text string) []MeterReading {
 		// A common-house heading invalidates every pending table. Generic
 		// column headers cannot re-enable an individual meter parser.
 		if strings.Contains(lower, "общедомов") || hasMeterWord(lower, "одпу") || strings.Contains(lower, "коллективн") {
-			common = true
+			common, individual = true, false
 			electric, heat, water = false, false, false
 			waterKind, pendingMeter, pendingKind = "", "", ""
 			pendingReading = MeterReading{}
 			continue
 		}
-		if strings.Contains(lower, "индивидуальн") || hasMeterWord(lower, "ипу") {
-			common = false
+		if individualMeterHeading(lower) {
+			common, individual = false, true
 		}
 		if common {
 			continue
 		}
-		if strings.Contains(lower, "информация об индивидуальном приборе учета") && strings.Contains(lower, "электрической энергии") {
+		if individualMeterHeading(lower) && strings.Contains(lower, "электрической энергии") {
 			electric = true
 			continue
 		}
 		if strings.Contains(lower, "об общедомовом потреблении") || strings.Contains(lower, "расшифровка размера платы") {
 			electric = false
 		}
-		if strings.Contains(lower, "предыдущее") {
+		if individual && strings.Contains(lower, "предыдущее") {
 			heat = true
 		}
-		if strings.Contains(lower, "суммарный объем") {
-			heat = false
+		if strings.Contains(lower, "суммарный объем") || strings.Contains(lower, "расшифровка размера платы") {
+			heat, individual = false, false
 		}
 		if lower == "приборы учета" {
 			water = true

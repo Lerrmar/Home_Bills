@@ -2,10 +2,23 @@ import type {CatalogService} from './catalog.js';
 type Rule={accountId:number;expectedDay:number;paymentDay:number;leadDays:number;startPeriod:string};
 type Notice={key:string;kind:'new'|'review'|'missing'|'due';detail:string;period:string;createdAt:string;readAt:string;resolvedAt:string};
 type State={items:Notice[];rules:Rule[]};
+export type NoticeTarget={page:'overview';accountId:number;period:string}|{page:'documents';hash:string;period:string};
+// The persisted key is the identity, not human-readable details or a guessed account.
+export function noticeTarget(n:Notice):NoticeTarget|null{
+ if(n.resolvedAt)return null;
+ if(n.kind==='due'||n.kind==='missing'){
+  const m=/^(due|missing):([1-9]\d*):(\d{4}-(?:0[1-9]|1[0-2]))$/.exec(n.key);
+  if(!m||m[1]!==n.kind||m[3]!==n.period||m[3].startsWith('0000')||!Number.isSafeInteger(Number(m[2])))return null;
+  return {page:'overview',accountId:Number(m[2]),period:m[3]};
+ }
+ const m=/^(new|review):([a-f0-9]{64})$/.exec(n.key);
+ return m&&m[1]===n.kind?{page:'documents',hash:m[2],period:n.period}:null;
+}
 export type NotificationService=CatalogService & {GetNotifications():Promise<State>;SaveReminderRule(r:Rule):Promise<void>;ReadNotification(key:string):Promise<void>};
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 let service:()=>NotificationService|undefined;
 let report:(message:string,type?:string)=>void;
+let navigate:(target:NoticeTarget)=>void;
 let data:State={items:[],rules:[]}, loading=false,again=false,dirty=false,mutating=false,limit=100,ready=false;
 export const notificationsBusy=()=>mutating;
 const labels={new:'Новая квитанция',review:'Требуется проверка',missing:'Нет квитанции',due:'Напоминание об оплате'};
@@ -23,7 +36,7 @@ function render(){
   const row=make('div','','catalog-row'),info=make('div','','row-info'),actions=make('div','','row-actions');
   info.append(make('strong',labels[n.kind]+(n.resolvedAt?' · устранено':''),!n.readAt&&!n.resolvedAt?'notice-unread':''),make('div',n.detail,'row-detail'),make('div',[n.period,new Date(n.createdAt).toLocaleDateString('ru-RU'),n.readAt?'Прочитано':''].filter(Boolean).join(' · '),'muted'));
   if(!n.readAt&&!n.resolvedAt){const b=make('button','Прочитано','secondary');b.disabled=mutating;b.onclick=()=>void mark(n.key);actions.append(b);}
-  if(!n.resolvedAt){const b=make('button',n.kind==='due'?'К оплате':n.kind==='missing'?'К счетам':'К квитанциям','secondary');b.onclick=()=>document.querySelector<HTMLButtonElement>('.nav[data-page='+ (n.kind==='due'?'overview':n.kind==='missing'?'catalog':'documents')+']')?.click();actions.append(b);}
+  const target=noticeTarget(n);if(target){const b=make('button',target.page==='overview'?'Открыть счёт':'Открыть квитанцию','secondary');b.onclick=()=>navigate(target);actions.append(b);}
   row.append(info,actions);list.append(row);
  }
  if(shown.length>limit){const b=make('button','Показать ещё','secondary');b.onclick=()=>{limit+=100;render();};list.append(b);}
@@ -66,8 +79,8 @@ async function mark(key:string){
  catch{report('Не удалось сохранить отметку','error');}
  finally{mutating=false;controls();await refreshNotifications();}
 }
-export function initNotifications(get:()=>NotificationService|undefined,notify:(message:string,type?:string)=>void){
- service=get;report=notify;
+export function initNotifications(get:()=>NotificationService|undefined,notify:(message:string,type?:string)=>void,open:(target:NoticeTarget)=>void){
+ service=get;report=notify;navigate=open;
  el('notice-unread').onchange=el('notice-history').onchange=()=>{limit=100;render();};
  el('notice-refresh').onclick=()=>void refreshNotifications();el('notice-read-all').onclick=()=>void mark('');
  el('rule-account').onchange=()=>renderRule();

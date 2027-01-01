@@ -1,12 +1,13 @@
 {
  "name": "home-bills-ui",
- "version": "0.9.4",
+ "version": "0.9.6",
  "private": true,
  "type": "module",
  "scripts": {
   "build": "node scripts/build.mjs",
   "watch": "node scripts/build.mjs --watch",
-  "typecheck": "tsc --noEmit"
+  "typecheck": "tsc --noEmit",
+  "test": "npm run build && node --test tests/*.mjs"
  },
  "devDependencies": {
   "typescript": "5.8.3"
