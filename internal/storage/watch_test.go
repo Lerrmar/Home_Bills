@@ -136,3 +136,54 @@ func TestUpgradeV7WithOriginalAndPayment(t *testing.T) {
 		t.Fatal(pending, e)
 	}
 }
+
+func TestWatchedNamesOnlyProcessedAndConfirmed(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	id, _, e := s.ImportWatchedDocument(ctx, "download.pdf", demoPDF("name test"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	docs, e := s.Documents(ctx)
+	if e != nil || len(docs) != 1 {
+		t.Fatal(e)
+	}
+	hash := docs[0].SHA256
+	check := func(want string) {
+		t.Helper()
+		names, e := s.WatchedNames(ctx)
+		if e != nil || names[hash] != want {
+			t.Fatal(names, e, want)
+		}
+	}
+	check("")
+	if e = s.RecognizeAndRoute(ctx, id, domain.Recognition{Status: "unknown"}, domain.QRAnalysis{Status: "error"}, ""); e != nil {
+		t.Fatal(e)
+	}
+	check("На проверку — " + hash[:12])
+	p, e := s.SaveProperty(ctx, domain.Property{Name: "Квартира тест", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := s.SaveAccount(ctx, domain.Account{PropertyID: p, ProviderID: 1, Number: "TEST", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	amount := int64(100)
+	if e = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p, AccountID: &a, Period: "2026-11", Amount: &amount, Confirmed: true}); e != nil {
+		t.Fatal(e)
+	}
+	check("Ноябрь 2026 — Квартира тест — Resident ID")
+	if e = s.SetDocumentActive(ctx, id, false); e != nil {
+		t.Fatal(e)
+	}
+	check("")
+	if e = s.DeleteArchived(ctx, "document", id); e != nil {
+		t.Fatal(e)
+	}
+	check("")
+}

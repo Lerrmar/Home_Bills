@@ -1,10 +1,13 @@
 package importer
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,5 +80,128 @@ func TestWatchRejectsSymlink(t *testing.T) {
 	}
 	if WatchDirectory(link) == nil {
 		t.Fatal("accepted linked folder")
+	}
+}
+
+func TestWatchRenameNames(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	if got := WatchName("2026-11", "Квартира / 1", "Resident ID", hash, true); got != "Ноябрь 2026 — Квартира 1 — Resident ID" {
+		t.Fatal(got)
+	}
+	if got := WatchName("2026-13", "Квартира", "Resident ID", hash, true); got != "На проверку — aaaaaaaaaaaa" {
+		t.Fatal(got)
+	}
+	if got := WatchName("2026-11", "Квартира", "Resident ID", hash, false); got != "На проверку — aaaaaaaaaaaa" {
+		t.Fatal(got)
+	}
+	if !matchesWatchName("Ноябрь 2026 — Квартира (2).PDF", "Ноябрь 2026 — Квартира") || matchesWatchName("Ноябрь 2026 — Квартира (bad).pdf", "Ноябрь 2026 — Квартира") {
+		t.Fatal("matching")
+	}
+}
+
+func TestWatchRenameCollisionReviewAndReplacement(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	now := time.Now()
+	data := watchPDF("one")
+	p := filepath.Join(dir, "bill.pdf")
+	if e := os.WriteFile(p, data, 0600); e != nil {
+		t.Fatal(e)
+	}
+	var w Watcher
+	ids := map[string]int64{}
+	scan := func(at time.Time) {
+		t.Helper()
+		_, e := w.Scan(ctx, dir, at, func(_ string, b []byte) (int64, bool, error) {
+			h := fmt.Sprintf("%x", sha256.Sum256(b))
+			if id := ids[h]; id > 0 {
+				return id, true, nil
+			}
+			id := int64(len(ids) + 1)
+			ids[h] = id
+			return id, false, nil
+		})
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	scan(now)
+	scan(now.Add(QuietPeriod))
+	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	if r := w.RenameProcessed(ctx, dir, nil); r.Renamed != 0 {
+		t.Fatal(r)
+	}
+	review := WatchName("", "", "", hash, false)
+	if r := w.RenameProcessed(ctx, dir, map[string]string{hash: review}); r.Renamed != 1 || r.Failed != 0 {
+		t.Fatal(r)
+	}
+	if _, e := os.Stat(p); !os.IsNotExist(e) {
+		t.Fatal("original name not freed", e)
+	}
+	read := func(name string, want []byte) {
+		t.Helper()
+		b, e := os.ReadFile(filepath.Join(dir, name))
+		if e != nil || !bytes.Equal(b, want) {
+			t.Fatal(name, e)
+		}
+	}
+	read(review+".pdf", data)
+	base := WatchName("2026-11", "Test", "Provider", hash, true)
+	existing := watchPDF("existing version")
+	if e := os.WriteFile(filepath.Join(dir, base+".pdf"), existing, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if r := w.RenameProcessed(ctx, dir, map[string]string{hash: base}); r.Renamed != 1 {
+		t.Fatal(r)
+	}
+	read(base+".pdf", existing)
+	read(base+" (2).pdf", data)
+	if r := w.RenameProcessed(ctx, dir, map[string]string{hash: base}); r.Renamed != 0 {
+		t.Fatal(r)
+	}
+	// Simulate restart, renamed copies are still deduplicated.
+	w = Watcher{}
+	scan(now.Add(2 * QuietPeriod))
+	scan(now.Add(3 * QuietPeriod))
+	if len(ids) != 2 {
+		t.Fatal(ids)
+	}
+	if r := w.RenameProcessed(ctx, dir, map[string]string{hash: base}); r.Renamed != 0 {
+		t.Fatal(r)
+	}
+	newData := watchPDF("new download")
+	if e := os.WriteFile(p, newData, 0600); e != nil {
+		t.Fatal(e)
+	}
+	scan(now.Add(4 * QuietPeriod))
+	scan(now.Add(5 * QuietPeriod))
+	newHash := fmt.Sprintf("%x", sha256.Sum256(newData))
+	// Changed file after observation must not be renamed using stale metadata.
+	replaced := watchPDF("replacement!")
+	if e := os.WriteFile(p, replaced, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if r := w.RenameProcessed(ctx, dir, map[string]string{newHash: base}); r.Renamed != 0 || r.Failed != 1 {
+		t.Fatal(r)
+	}
+	read("bill.pdf", replaced)
+}
+
+func TestWatchRenameRequiresExactDigest(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.pdf")
+	b := watchPDF("first")
+	if e := os.WriteFile(p, b, 0600); e != nil {
+		t.Fatal(e)
+	}
+	info, e := os.Lstat(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = renamePDF(context.Background(), p, info, strings.Repeat("0", 64), "Ноябрь 2026 — Test — Provider"); e == nil {
+		t.Fatal("wrong hash renamed")
+	}
+	if actual, e := os.ReadFile(p); e != nil || !bytes.Equal(actual, b) {
+		t.Fatal(e)
 	}
 }

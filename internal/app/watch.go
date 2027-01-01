@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -74,5 +75,45 @@ func (s *Service) ScanWatchFolder() (domain.WatchScan, error) {
 		return out, errors.New("Не удалось прочитать очередь распознавания")
 	}
 	out.Pending = ids
+	if e == nil {
+		note, more := s.renameWatched(ctx, p.Folder)
+		out.Message += note
+		if more {
+			out.Waiting++
+		}
+	}
 	return out, nil
+}
+
+// FinishWatchNames runs after recognition, using only observations from the
+// current enabled folder; it cannot rename arbitrary caller-supplied paths.
+func (s *Service) FinishWatchNames() (string, error) {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	p, e := s.GetWatchSettings()
+	if e != nil {
+		return "", e
+	}
+	if !p.Enabled {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	note, _ := s.renameWatched(ctx, p.Folder)
+	return note, nil
+}
+func (s *Service) renameWatched(ctx context.Context, folder string) (string, bool) {
+	names, e := s.repo.WatchedNames(ctx)
+	if e != nil {
+		return " · не удалось получить имена PDF", false
+	}
+	r := s.watcher.RenameProcessed(ctx, folder, names)
+	note := ""
+	if r.Renamed > 0 {
+		note += fmt.Sprintf(" · переименовано: %d", r.Renamed)
+	}
+	if r.Failed > 0 {
+		note += fmt.Sprintf(" · не переименовано: %d (повторим позже)", r.Failed)
+	}
+	return note, r.More
 }

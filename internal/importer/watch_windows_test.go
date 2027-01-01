@@ -52,3 +52,36 @@ func TestReadReceiptWindowsDeniesActiveWriter(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestWatchRenameWindowsBusyAndNoReplace(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.pdf")
+	dest := filepath.Join(dir, "b.pdf")
+	if e := os.WriteFile(path, watchPDF("source"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	writer, e := os.OpenFile(path, os.O_WRONLY, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if f, e := openRename(path); e == nil {
+		f.Close()
+		writer.Close()
+		t.Fatal("active writer not detected")
+	}
+	writer.Close()
+	if e = os.WriteFile(dest, watchPDF("destination"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	f, e := openRename(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	if e = moveOpenFile(f, path, dest); e == nil {
+		t.Fatal("existing destination overwritten")
+	}
+	if e = moveOpenFile(f, path, filepath.Join(dir, "c.pdf")); e != nil {
+		t.Fatal(e)
+	}
+}

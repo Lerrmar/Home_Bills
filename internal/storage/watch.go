@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
+	"github.com/Lerrmar/Home_Bills/internal/importer"
 )
 
 func (s *Store) WatchSettings(ctx context.Context) (domain.WatchSettings, error) {
@@ -37,4 +38,28 @@ func (s *Store) PendingWatched(ctx context.Context) ([]int64, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// WatchedNames returns only existing, processed archive records, never deleted
+// hashes. Drafts get an explicit review label until manually confirmed.
+func (s *Store) WatchedNames(ctx context.Context) (map[string]string, error) {
+	rows, e := s.db.QueryContext(ctx, `SELECT d.sha256,d.period,coalesce(p.name,''),coalesce(v.name,''),d.confirmed
+ FROM folder_seen f JOIN documents d ON d.id=f.document_id AND d.sha256=f.sha256
+ LEFT JOIN accounts a ON a.id=d.account_id LEFT JOIN properties p ON p.id=a.property_id
+ LEFT JOIN providers v ON v.id=a.provider_id
+ WHERE d.active=1 AND (d.recognition_status<>'pending' OR d.confirmed=1)`)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var hash, period, property, provider string
+		var confirmed bool
+		if e = rows.Scan(&hash, &period, &property, &provider, &confirmed); e != nil {
+			return nil, e
+		}
+		names[hash] = importer.WatchName(period, property, provider, hash, confirmed)
+	}
+	return names, rows.Err()
 }

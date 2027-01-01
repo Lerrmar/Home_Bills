@@ -24,6 +24,7 @@ type repository interface {
 	SaveWatchSettings(context.Context, domain.WatchSettings) error
 	ImportWatchedDocument(context.Context, string, []byte) (int64, bool, error)
 	PendingWatched(context.Context) ([]int64, error)
+	WatchedNames(context.Context) (map[string]string, error)
 	DeleteArchived(context.Context, string, int64) error
 	RetryDraftRouting(context.Context, int64, domain.Recognition, domain.QRAnalysis, string) error
 	Preferences(context.Context) (domain.Preferences, error)

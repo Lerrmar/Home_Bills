@@ -2,6 +2,8 @@ package importer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -86,9 +88,11 @@ func readStableValidated(ctx context.Context, path string, expected os.FileInfo,
 }
 
 type observation struct {
-	info  os.FileInfo
-	since time.Time
-	done  bool
+	info          os.FileInfo
+	since         time.Time
+	done          bool
+	digest        string
+	renameAttempt time.Time
 }
 type Watcher struct {
 	folder  string
@@ -185,6 +189,10 @@ func (w *Watcher) Scan(ctx context.Context, folder string, now time.Time, save f
 				item.Message = "Не удалось сохранить PDF; повторим при следующей проверке"
 			} else {
 				old.done = true
+				if id > 0 {
+					h := sha256.Sum256(data)
+					old.digest = hex.EncodeToString(h[:])
+				}
 				item.DocumentID = id
 				if duplicate {
 					item.Status = "duplicate"

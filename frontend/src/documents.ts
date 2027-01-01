@@ -13,6 +13,7 @@ export type WatchSettings={folder:string;enabled:boolean;intervalSeconds:number}
 export type Report={items:{name:string;status:string;message:string;documentId:number}[];added:number;duplicates:number;failed:number;truncated:boolean};
 export type DocumentService={
  GetDocuments():Promise<DocumentRow[]>;
+ FinishWatchNames():Promise<string>;
  GetBillingSnapshot():Promise<{documents:DocumentRow[];catalog:Catalog;payments:Payment[]}>;
  GetDocumentQR(id:number):Promise<QRAnalysis>;
  RecognizeDocumentBundle(id:number,text:string,meterText:string,status:string,codes:QRInput[],retry:boolean):Promise<void>;
@@ -648,9 +649,9 @@ export async function processWatched(scan:()=>Promise<{report:Report;pending:num
  busy=true;let changed=false;
  try{
   const result=await scan();
-  update(result.message+' · ожидают записи: '+result.waiting);
+  update(result.message+' · ожидают обработки: '+result.waiting);
   if(result.report.items?.length){changed=true;showReport(result.report);await refreshDocuments();}
-  if(result.pending.length){changed=true;const recognized=await recognizeIDs(result.pending,false,false);update('Обработано PDF: '+(result.pending.length-recognized.failed)+' · привязано: '+recognized.routed+(recognized.failed?' · ошибки сохранения: '+recognized.failed:'')+' · '+result.message);}
+  if(result.pending.length){changed=true;const recognized=await recognizeIDs(result.pending,false,false);const renamed=await getService()!.FinishWatchNames();update('Обработано PDF: '+(result.pending.length-recognized.failed)+' · привязано: '+recognized.routed+(recognized.failed?' · ошибки сохранения: '+recognized.failed:'')+' · '+result.message+renamed);}
  }catch(err){update(message(err));}
  finally{busy=false;if(changed||renderedBusy)render();}
 }
