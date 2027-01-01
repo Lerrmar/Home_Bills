@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/Lerrmar/Home_Bills/internal/analytics"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
 	"sync"
 	"time"
@@ -12,6 +13,9 @@ import (
 )
 
 type repository interface {
+	Backup(context.Context, string) error
+	Restore(context.Context, string) (string, error)
+	Analytics(context.Context, analytics.Filter) (analytics.Report, error)
 	RefreshNotifications(context.Context, time.Time) (domain.NotificationState, error)
 	SaveReminderRule(context.Context, domain.ReminderRule, time.Time) error
 	ReadNotification(context.Context, string, time.Time) error

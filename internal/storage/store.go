@@ -21,7 +21,10 @@ const SchemaVersion = 9
 
 var migrationFiles = []string{"migrations/001_preferences.sql", "migrations/002_catalog.sql", "migrations/003_documents.sql", "migrations/004_recognition.sql", "migrations/005_paymentqr.sql", "migrations/006_payments.sql", "migrations/007_automation.sql", "migrations/008_folder_watch.sql", "migrations/009_notifications.sql"}
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db  *sql.DB
+	dir string
+}
 
 // DefaultDir uses LOCALAPPDATA on Windows through os.UserCacheDir.
 func DefaultDir() (string, error) {
@@ -37,6 +40,11 @@ func Open(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("empty storage directory")
 	}
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	dir = absolute
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
@@ -59,7 +67,7 @@ func Open(dir string) (*Store, error) {
 	if err = migrate(ctx, db); err != nil {
 		return fail(err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dir: dir}, nil
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

@@ -45,3 +45,8 @@ manager.lock
 
 # Research reports (local only)
 HomeBills-research*.json
+
+# Local backups and exported financial reports
+*.homebills
+*.xlsx
+*.homebills-*

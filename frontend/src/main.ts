@@ -1,10 +1,11 @@
+import {initAnalytics,refreshAnalytics,analyticsBusy,type AnalyticsService} from "./analytics.js";
 import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService} from "./notifications.js";
 import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService} from "./documents.js";
 import {initCatalog, refreshCatalog, catalogBusy} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
-type Service = NotificationService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void>;GetWatchSettings():Promise<WatchSettings>;SaveWatchSettings(p:WatchSettings):Promise<WatchSettings>;ScanWatchFolder():Promise<{report:Report;pending:number[];waiting:number;message:string}> };
+type Service = AnalyticsService & NotificationService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void>;GetWatchSettings():Promise<WatchSettings>;SaveWatchSettings(p:WatchSettings):Promise<WatchSettings>;ScanWatchFolder():Promise<{report:Report;pending:number[];waiting:number;message:string}> };
 declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const period = el<HTMLInputElement>('period');
@@ -27,12 +28,13 @@ function render() {
 }
 const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
- if (!['overview','settings','catalog','documents','payments','notifications'].includes(page)) return;
- for (const id of ['overview','settings','catalog','documents','payments','notifications']) el(id).hidden = id !== page;
+ if (!['overview','settings','catalog','documents','payments','notifications','analytics'].includes(page)) return;
+ for (const id of ['overview','settings','catalog','documents','payments','notifications','analytics']) el(id).hidden = id !== page;
+ if(page==='analytics')void refreshAnalytics();
  if(page==='notifications')void refreshNotifications();
  if(page==='catalog')void refreshCatalog().catch(()=>report('Не удалось обновить справочник','error'));
  if(page==='documents'||page==='overview'||page==='payments')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
- el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'notifications' ? 'Уведомления' : 'Настройки';
+ el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'analytics' ? 'Статистика' : page === 'notifications' ? 'Уведомления' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
   const active = button.dataset.page === page; button.classList.toggle('active',active);
   if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
@@ -56,7 +58,7 @@ const resetDialog=el<HTMLDialogElement>('reset-dialog'), resetInput=el<HTMLInput
 let resetting=false;
 let watch:WatchSettings={folder:'',enabled:false,intervalSeconds:60};
 let watchReady=false,watchBusy=false;
-const workActive=()=>busy||watchBusy||documentsBusy()||catalogBusy()||notificationsBusy();
+const workActive=()=>busy||watchBusy||documentsBusy()||catalogBusy()||notificationsBusy()||analyticsBusy();
 function renderWatch(proposed?:boolean){
  el('watch-path').textContent=watch.folder||'Папка не выбрана';
  el<HTMLInputElement>('watch-enabled').checked=proposed??watch.enabled;
@@ -116,7 +118,7 @@ el('reset-form').addEventListener('submit',async e=>{
  finally{busy=false;resetting=false;resetInput.disabled=false;el<HTMLButtonElement>('reset-cancel').disabled=false;setControls();}
 });
 async function start() {
- try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!busy&&!resetting&&!document.querySelector("dialog[open]"))importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
 const legacyDialog=el<HTMLDialogElement>('legacy-dialog'),legacyText=el<HTMLInputElement>('legacy-text'),legacySubmit=el<HTMLButtonElement>('legacy-submit');
@@ -132,6 +134,21 @@ el<HTMLFormElement>('legacy-form').onsubmit=async e=>{
  catch(err){legacyDialog.close();report(typeof err==='string'?err:'Не удалось очистить старые профили.','error');}
  finally{cleaning=false;busy=false;legacyText.disabled=false;el<HTMLButtonElement>('legacy-cancel').disabled=false;}
 };
+const backupDialog=el<HTMLDialogElement>('backup-dialog'),backupConfirm=el<HTMLInputElement>('backup-confirm'),backupSubmit=el<HTMLButtonElement>('backup-submit');
+let backing=false;
+function backupStatus(s:string){el('backup-status').textContent=s;}
+async function backupWork(fn:()=>Promise<void>){
+ if(!state||workActive())return;
+ busy=true;backing=true;setControls();el<HTMLButtonElement>('backup-save').disabled=true;el<HTMLButtonElement>('backup-restore').disabled=true;backupSubmit.disabled=true;backupConfirm.disabled=true;el<HTMLButtonElement>('backup-cancel').disabled=true;
+ try{await fn()}catch(e){backupStatus(typeof e==='string'?e:e instanceof Error?e.message:'Операция не выполнена');}
+ finally{busy=false;backing=false;setControls();el<HTMLButtonElement>('backup-save').disabled=false;el<HTMLButtonElement>('backup-restore').disabled=false;backupConfirm.disabled=false;el<HTMLButtonElement>('backup-cancel').disabled=false;backupSubmit.disabled=backupConfirm.value!=='ВОССТАНОВИТЬ';backupDialog.close();}
+}
+el('backup-save').onclick=()=>void backupWork(async()=>{backupStatus('Создаём согласованную копию…');const ok=await window.go!.main!.Desktop!.SaveBackup();backupStatus(ok?'Резервная копия сохранена.':'Сохранение отменено.');});
+el('backup-restore').onclick=()=>{if(!state||workActive())return;backupConfirm.value='';backupSubmit.disabled=true;backupDialog.showModal();};
+backupConfirm.oninput=()=>{backupSubmit.disabled=backing||backupConfirm.value!=='ВОССТАНОВИТЬ';};
+el('backup-cancel').onclick=()=>{if(!backing)backupDialog.close();};backupDialog.addEventListener('cancel',e=>{if(backing)e.preventDefault()});
+el<HTMLFormElement>('backup-form').onsubmit=e=>{e.preventDefault();if(backupConfirm.value!=='ВОССТАНОВИТЬ')return;void backupWork(async()=>{backupStatus('Проверяем и восстанавливаем копию…');const safety=await window.go!.main!.Desktop!.RestoreBackup(backupConfirm.value);if(!safety){backupStatus('Восстановление отменено.');return;}clearImportReport();state=await bridge()!.Bootstrap();await loadWatch();scheduleWatch();await refreshCatalog();await refreshDocuments();render();void refreshNotifications();backupStatus('База восстановлена. Автоимпорт выключен. Страховочная копия: '+safety);});};
+initAnalytics(bridge,f=>window.go!.main!.Desktop!.ExportAnalytics(f));
 initNotifications(bridge,report);
 void start();
 export {};
