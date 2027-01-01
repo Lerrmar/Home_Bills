@@ -51,9 +51,9 @@ func header(values ...string) []cell {
 	return r
 }
 func totalsRows(gs []Group) [][]cell {
-	r := [][]cell{header("Группа", "Известные начисления, руб.", "Платежи по дате, руб.", "Известно ЛС-месяцев", "Неизвестно ЛС-месяцев")}
+	r := [][]cell{header("Группа", "Известные начисления, руб.", "Оплачено за период, руб.", "Известно ЛС-месяцев", "Неизвестно ЛС-месяцев", "Покрытие начислений на графике, руб.", "Оплаты вне закраски, руб.")}
 	for _, g := range gs {
-		r = append(r, []cell{str(g.Name), amount(g.Accrued), cash(g.Paid), num(g.Known), num(g.Unknown)})
+		r = append(r, []cell{str(g.Name), amount(g.Accrued), cash(g.Paid), num(g.Known), num(g.Unknown), cash(g.CoveredPaid), cash(g.Paid - g.CoveredPaid)})
 	}
 	return r
 }
@@ -66,9 +66,9 @@ type sheet struct {
 // WriteXLSX uses only inline text and literal numbers, never formulas, macros,
 // external links, or raw payment requisites. Unknown sums are blank cells.
 func WriteXLSX(w io.Writer, r Report) error {
-	detail := [][]cell{header("Период", "Объект", "Поставщик", "Лицевой счёт", "Услуга", "Статус", "Начислено, руб.", "К оплате по PDF, руб.", "Оплачено за период, руб.", "Платежи по дате, руб.")}
+	detail := [][]cell{header("Период", "Объект", "Поставщик", "Лицевой счёт", "Услуга", "Статус", "Начислено, руб.", "К оплате по PDF, руб.", "Оплачено за период, руб.")}
 	for _, d := range r.Rows {
-		detail = append(detail, []cell{str(d.Period), str(d.Property), str(d.Provider), str(d.Number), str(d.Service), str(d.Status), amount(d.Accrued), amount(d.Payable), cash(d.PaidFor), cash(d.PaidDate)})
+		detail = append(detail, []cell{str(d.Period), str(d.Property), str(d.Provider), str(d.Number), str(d.Service), str(d.Status), amount(d.Accrued), amount(d.Payable), cash(d.PaidFor)})
 	}
 	comparisons := [][]cell{header("Сравнение", "Ранее", "Позже", "Ранее, руб.", "Позже, руб.", "Разница, руб.", "Сопоставимых ЛС", "Всего ЛС")}
 	for _, c := range r.Comparisons {
@@ -82,7 +82,7 @@ func WriteXLSX(w io.Writer, r Report) error {
 	for _, a := range r.Anomalies {
 		anomalies = append(anomalies, []cell{str(a.Account), str(a.Period), cash(a.Baseline), cash(a.Actual), {text: strconv.FormatFloat(a.Percent, 'f', 1, 64), number: true}})
 	}
-	info := [][]cell{header("Home Bills — локальный отчёт", "Значение"), header("Период", r.Filter.From+" — "+r.Filter.To), header("Примечание", "Начисления — подтверждённое поле начислений; неизвестные суммы пустые. Платежи — ручной учёт по фактической дате."), {str("Непривязанные PDF в архиве (все объекты)"), num(r.Unassigned)}, header("Покрытие", "Исторические ЛС по наблюдаемому диапазону; действующие ЛС включены в последний месяц. Не подтверждение поставщика."), header("Аномалии", "Рост ≥30% и ≥300 рублей против медианы 3–6 предыдущих непрерывных известных месяцев."), header("Оценка", "Медиана 3–6 непрерывных известных месяцев по действующим ЛС, не прогноз долга."), {str("Прогноз начислений " + r.Forecast.Period), amount(r.Forecast.Amount)}, {str("ЛС в прогнозе"), num(r.Forecast.Covered), num(r.Forecast.Total)}}
+	info := [][]cell{header("Home Bills — локальный отчёт", "Значение"), header("Период", r.Filter.From+" — "+r.Filter.To), header("Примечание", "Начисления — подтверждённое поле начислений; неизвестные суммы пустые. Платежи относятся к расчётному периоду, дата остаётся в журнале. Покрытие графика ограничено положительным начислением каждого ЛС/периода; остаток оплаты вне закраски не означает переплату у поставщика."), {str("Непривязанные PDF в архиве (все объекты)"), num(r.Unassigned)}, header("Покрытие", "Исторические ЛС по наблюдаемому диапазону; действующие ЛС включены в последний месяц. Не подтверждение поставщика."), header("Аномалии", "Рост ≥30% и ≥300 рублей против медианы 3–6 предыдущих непрерывных известных месяцев."), header("Оценка", "Медиана 3–6 непрерывных известных месяцев по действующим ЛС, не прогноз долга."), {str("Прогноз начислений " + r.Forecast.Period), amount(r.Forecast.Amount)}, {str("ЛС в прогнозе"), num(r.Forecast.Covered), num(r.Forecast.Total)}}
 	sheets := []sheet{{"О отчёте", info}, {"Месяцы", totalsRows(r.Months)}, {"Объекты", totalsRows(r.Properties)}, {"Поставщики", totalsRows(r.Providers)}, {"Услуги", totalsRows(r.Services)}, {"Детализация", detail}, {"Сравнение", comparisons}, {"Необычные начисления", anomalies}, {"Годы (выбранный период)", totalsRows(r.Years)}}
 	z := zip.NewWriter(w)
 	write := func(name, content string) error {

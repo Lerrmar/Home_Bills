@@ -54,7 +54,7 @@ func TestBackupRestorePreservesHistory(t *testing.T) {
 		t.Fatal(e)
 	}
 	r, e := s.Analytics(ctx, analytics.Filter{From: "2025-01", To: "2025-02"})
-	if e != nil || *r.Total.Accrued != 7500 || r.Total.Paid != 3000 || r.Months[0].Paid != 0 || r.Months[1].Paid != 3000 {
+	if e != nil || *r.Total.Accrued != 7500 || r.Total.Paid != 3000 || r.Months[0].Paid != 3000 || r.Months[1].Paid != 0 {
 		t.Fatal(r, e)
 	}
 	path := filepath.Join(t.TempDir(), "copy.homebills")

@@ -23,7 +23,7 @@ func TestAnalyticsSelectionComparisonForecast(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if *r.Total.Accrued != 450000 || r.Total.Paid != 40000 || r.Total.Known != 4 || r.Total.Unknown != 1 {
+	if *r.Total.Accrued != 450000 || r.Total.Paid != 46000 || r.Total.Known != 4 || r.Total.Unknown != 1 {
 		t.Fatalf("%+v", r.Total)
 	}
 	if r.Comparisons[0].Matched != 1 || r.Comparisons[0].New-r.Comparisons[0].Old != 50000 || r.Comparisons[1].Matched != 1 {
@@ -36,7 +36,7 @@ func TestAnalyticsSelectionComparisonForecast(t *testing.T) {
 		t.Fatal(r.Forecast)
 	}
 	r, e = Build(Filter{From: "2026-04", To: "2026-04", Property: 2}, in)
-	if e != nil || r.Total.Accrued != nil || r.Total.Paid != 0 || r.Rows[0].PaidFor != 6000 {
+	if e != nil || r.Total.Accrued != nil || r.Total.Paid != 6000 || r.Rows[0].PaidFor != 6000 {
 		t.Fatal(r, e)
 	}
 	// Without selected version, no fabricated monetary fact or estimate.
@@ -94,5 +94,50 @@ func TestXLSXLiteralCells(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("bad sheet")
+	}
+}
+
+func TestPeriodPaymentCoverage(t *testing.T) {
+	in := Input{}
+	for i := int64(1); i <= 5; i++ {
+		in.Accounts = append(in.Accounts, Account{ID: i, PropertyID: i, ProviderID: 1, Active: true})
+	}
+	for i, accrued := range []*int64{v(10000), v(10000), v(5000), v(-2000), nil} {
+		in.Bills = append(in.Bills, Bill{Account: int64(i + 1), Period: "2026-11", Active: true, Confirmed: true, Accrued: accrued, Payable: v(20000)})
+	}
+	in.Payments = []Paid{
+		{Account: 1, Period: "2026-11", Date: "2026-12-01", Amount: 4000},
+		{Account: 1, Period: "2026-11", Date: "2027-01-01", Amount: 2000},
+		{Account: 3, Period: "2026-11", Date: "2027-01-01", Amount: 15000},
+		{Account: 5, Period: "2026-11", Date: "2027-01-01", Amount: 3000},
+	}
+	r, e := Build(Filter{From: "2026-11", To: "2027-01"}, in)
+	if e != nil {
+		t.Fatal(e)
+	}
+	m := r.Months[0]
+	if m.Paid != 24000 || m.PositiveAccrued != 25000 || m.NegativeAccrued != -2000 || m.CoveredPaid != 11000 || m.Accrued == nil || *m.Accrued != 23000 || m.Known != 4 || m.Unknown != 1 {
+		t.Fatalf("November: %+v", m)
+	}
+	for _, m := range r.Months[1:] {
+		if m.Paid != 0 || m.CoveredPaid != 0 {
+			t.Fatalf("payment leaked to payment date: %+v", m)
+		}
+	}
+	if r.Total.Paid != 24000 || r.Total.CoveredPaid != 11000 || r.Years[0].Paid != 24000 || r.Years[1].Paid != 0 {
+		t.Fatal(r.Total, r.Years)
+	}
+	r, e = Build(Filter{From: "2026-11", To: "2026-11", Account: 5}, in)
+	if e != nil || r.Total.Paid != 3000 || r.Total.CoveredPaid != 0 || r.Total.Accrued != nil {
+		t.Fatal(r, e)
+	}
+	r, e = Build(Filter{From: "2026-11", To: "2026-11", Property: 1}, in)
+	if e != nil || r.Total.Paid != 6000 || r.Total.CoveredPaid != 6000 || r.Total.PositiveAccrued != 10000 {
+		t.Fatal(r, e)
+	}
+	// Excel uses the same period and coverage totals.
+	cells := totalsRows([]Group{m})[1]
+	if cells[2].text != "240.00" || cells[5].text != "110.00" || cells[6].text != "130.00" {
+		t.Fatal(cells)
 	}
 }

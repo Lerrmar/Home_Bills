@@ -71,13 +71,15 @@ type Row struct {
 	Accrued  *int64 `json:"accrued"`
 	Payable  *int64 `json:"payable"`
 	PaidFor  int64  `json:"paidFor"`
-	PaidDate int64  `json:"paidDate"`
 }
 type Totals struct {
-	Accrued *int64 `json:"accrued"`
-	Paid    int64  `json:"paid"`
-	Known   int    `json:"known"`
-	Unknown int    `json:"unknown"`
+	Accrued         *int64 `json:"accrued"`
+	Paid            int64  `json:"paid"`
+	PositiveAccrued int64  `json:"positiveAccrued"`
+	NegativeAccrued int64  `json:"negativeAccrued"`
+	CoveredPaid     int64  `json:"coveredPaid"`
+	Known           int    `json:"known"`
+	Unknown         int    `json:"unknown"`
 }
 type Group struct {
 	Name string `json:"name"`
@@ -132,10 +134,18 @@ func add(t *Totals, r Row) {
 		}
 		*t.Accrued += *r.Accrued
 		t.Known++
+		if *r.Accrued > 0 {
+			t.PositiveAccrued += *r.Accrued
+			// Cap coverage on each account and period before aggregating, never
+			// apply a payment for one account to a different account's charge.
+			t.CoveredPaid += min(*r.Accrued, max(0, r.PaidFor))
+		} else {
+			t.NegativeAccrued += *r.Accrued
+		}
 	} else {
 		t.Unknown++
 	}
-	t.Paid += r.PaidDate
+	t.Paid += r.PaidFor
 }
 
 // sum is limited to SQLite/JS safe magnitudes by the existing per-bill limit;
@@ -160,7 +170,6 @@ func Build(f Filter, in Input) (Report, error) {
 	}
 	bills := map[key][]Bill{}
 	paidFor := map[key]int64{}
-	paidDate := map[key]int64{}
 	// Calendar coverage follows observed account/period evidence, not today's
 	// catalog activity extrapolated backwards. Comparisons use known matching LS.
 	for _, b := range in.Bills {
@@ -170,14 +179,13 @@ func Build(f Filter, in Input) (Report, error) {
 		}
 	}
 	for _, p := range in.Payments {
-		if _, ok := accounts[p.Account]; ok && len(p.Date) == 10 {
+		if _, ok := accounts[p.Account]; ok && p.Period != "" {
 			paidFor[key{p.Account, p.Period}] += p.Amount
-			paidDate[key{p.Account, p.Date[:7]}] += p.Amount
 		}
 	}
 	row := func(k key) Row {
 		a := accounts[k.id]
-		r := Row{Period: k.period, Account: k.id, Property: a.Property, Provider: a.Provider, Number: a.Number, Service: a.Service, Status: "Нет действующей квитанции", PaidFor: paidFor[k], PaidDate: paidDate[k]}
+		r := Row{Period: k.period, Account: k.id, Property: a.Property, Provider: a.Provider, Number: a.Number, Service: a.Service, Status: "Нет действующей квитанции", PaidFor: paidFor[k]}
 		if strings.TrimSpace(r.Service) == "" {
 			r.Service = "Без названия услуги"
 		}
@@ -210,17 +218,15 @@ func Build(f Filter, in Input) (Report, error) {
 	// Report each account/period with evidence; include gaps within observed span
 	// and currently active accounts in selected latest month only as unknown.
 	spans := map[int64][2]string{}
-	for _, m := range []map[key]int64{paidFor, paidDate} {
-		for k := range m {
-			z := spans[k.id]
-			if z[0] == "" || k.period < z[0] {
-				z[0] = k.period
-			}
-			if k.period > z[1] {
-				z[1] = k.period
-			}
-			spans[k.id] = z
+	for k := range paidFor {
+		z := spans[k.id]
+		if z[0] == "" || k.period < z[0] {
+			z[0] = k.period
 		}
+		if k.period > z[1] {
+			z[1] = k.period
+		}
+		spans[k.id] = z
 	}
 	for k := range bills {
 		z := spans[k.id]
@@ -361,7 +367,7 @@ func Build(f Filter, in Input) (Report, error) {
 	// Keep amounts within the 15 significant decimal digits supported by Excel and exact JS integers.
 	const maxSafe = int64(999999999999999)
 	check := func(t Totals) bool {
-		return t.Paid <= maxSafe && (t.Accrued == nil || *t.Accrued <= maxSafe && *t.Accrued >= -maxSafe)
+		return t.Paid <= maxSafe && t.PositiveAccrued <= maxSafe && t.NegativeAccrued >= -maxSafe && t.CoveredPaid <= maxSafe && (t.Accrued == nil || *t.Accrued <= maxSafe && *t.Accrued >= -maxSafe)
 	}
 	if !check(out.Total) {
 		return Report{}, errors.New("Сумма превышает безопасный предел; сократите выборку")
@@ -374,7 +380,7 @@ func Build(f Filter, in Input) (Report, error) {
 		}
 	}
 	for _, r := range out.Rows {
-		if r.PaidFor > maxSafe || r.PaidDate > maxSafe {
+		if r.PaidFor > maxSafe {
 			return Report{}, errors.New("Сумма превышает безопасный предел")
 		}
 	}
