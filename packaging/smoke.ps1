@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Smoke test requires disposable GitHub-hosted CI' }
 $runtimeKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $runtime = @("Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "Registry::HKEY_CURRENT_USER\$runtimeKey", "Registry::HKEY_CURRENT_USER\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}") | Where-Object { (Get-ItemProperty -LiteralPath $_ -Name pv -ErrorAction SilentlyContinue).pv -notin @($null,'','0.0.0.0') }
-if (!$runtime) { Write-Warning 'WebView2 missing; installer execution skipped (not native acceptance).'; exit 0 }
+if (!$runtime) { throw 'WebView2 unavailable; installation must be verified before an artifact can be released' }
 $profile = Join-Path $env:LOCALAPPDATA 'HomeBills'
 if (Test-Path $profile) { throw 'Unexpected existing profile; refusing smoke' }
 $target = Join-Path $env:RUNNER_TEMP 'HomeBills-Smoke'
@@ -18,6 +18,10 @@ function Install([string]$installer = $setup) {
   $p = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$target`"") -PassThru -Wait
   if ($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $target 'HomeBills.exe'))) { throw 'Install failed' }
   if ((Get-FileHash $sentinel).Hash -ne $hash) { throw 'Profile changed' }
+  if ($installer -eq $setup) {
+    python packaging/verify_release.py --installed $target
+    if ($LASTEXITCODE) { throw 'Installed payload does not match the reviewed release stage' }
+  }
 }
 try {
   if ($PreviousSetup) {

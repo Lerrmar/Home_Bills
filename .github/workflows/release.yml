@@ -3,11 +3,30 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Privacy gate (all post-audit commits including deleted files)
+        run: |
+          python -m unittest discover -s scripts -p 'test_*.py'
+          python -m unittest discover -s packaging -p 'test_*.py'
+          python scripts/privacy_guard.py --history
   build:
+    needs: privacy
     runs-on: windows-2022
     timeout-minutes: 30
     outputs:
@@ -16,6 +35,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -47,13 +69,13 @@ jobs:
       - name: Native smoke (isolated installation, no app launch)
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
           HB_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if ($env:HB_VERSION -eq '0.9.13.1') {
+          if ($env:HB_VERSION -eq '0.9.14' -and $env:GITHUB_EVENT_NAME -ne 'pull_request') {
             # Read-only CI credentials are never included in the application.
-            $oldTag = 'v0.9.13'
-            $oldFile = 'HomeBills-0.9.13-setup-win64.exe'
+            $oldTag = 'v0.9.13.1'
+            $oldFile = 'HomeBills-0.9.13.1-setup-win64.exe'
             $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$oldTag"
             if ($LASTEXITCODE) { throw 'Previous published release unavailable' }
             $old = $json | ConvertFrom-Json
@@ -65,14 +87,17 @@ jobs:
             $previous = Get-Item (Join-Path $dir.FullName $oldFile)
             $digest = "sha256:$((Get-FileHash $previous.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
             if ($previous.Length -ne $asset[0].size -or $digest -ne $asset[0].digest) { throw 'Previous installer digest mismatch' }
-            ./packaging/smoke.ps1 -PreviousSetup $previous.FullName -PreviousVersion '0.9.13'
+            ./packaging/smoke.ps1 -PreviousSetup $previous.FullName -PreviousVersion '0.9.13.1'
           } else {
             ./packaging/smoke.ps1
           }
       - uses: actions/upload-artifact@v4
         with:
           name: HomeBills-win64
-          path: build/release/*
+          path: |
+            build/release/HomeBills-${{ steps.version.outputs.version }}-win64.zip
+            build/release/HomeBills-${{ steps.version.outputs.version }}-setup-win64.exe
+            build/release/SHA256SUMS.txt
           if-no-files-found: error
   publish:
     needs: build
@@ -95,6 +120,16 @@ jobs:
           $files = @(Get-ChildItem dist -File | Select-Object -ExpandProperty FullName)
           if ($files.Count -ne 3) { throw 'Unexpected release contents' }
           if ($env:HB_VERSION -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') { throw 'Invalid version' }
+          $exeName = "HomeBills-$env:HB_VERSION-setup-win64.exe"
+          $zipName = "HomeBills-$env:HB_VERSION-win64.zip"
+          $expected = @($exeName,$zipName,'SHA256SUMS.txt')
+          if (@(Compare-Object $expected @(Get-ChildItem dist -File -Name)).Count -ne 0) { throw 'Unexpected names' }
+          $manifest = @(Get-Content dist/SHA256SUMS.txt)
+          if ($manifest.Count -ne 2) { throw 'Unexpected checksum manifest' }
+          foreach ($n in @($exeName,$zipName)) {
+            $line = "$((Get-FileHash (Join-Path dist $n) -Algorithm SHA256).Hash.ToLowerInvariant())  $n"
+            if ($line -cnotin $manifest) { throw 'Artifact checksum mismatch' }
+          }
           $tag = "v$env:HB_VERSION"
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne $tag) { throw 'Tag/version mismatch' }

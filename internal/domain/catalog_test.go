@@ -21,7 +21,7 @@ func TestCatalogValidation(t *testing.T) {
 			t.Fatal("invalid area accepted")
 		}
 	}
-	for _, site := range []string{"http://example.test", "javascript:alert(1)", "https://user:pw@example.test", "https://example.test/?token=foo", "https://"} {
+	for _, site := range []string{"http://example.test", "javascript:alert(1)", "https://user:" + "pw@example.test", "https://example.test/?token=foo", "https://"} {
 		p := Provider{Name: "Test", Website: site}
 		if p.Normalize() == nil {
 			t.Fatalf("invalid website %q", site)

@@ -170,3 +170,38 @@ func TestFourComponentAsset(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestThreeComponentUpgradeFromBothReleasedClients(t *testing.T) {
+	data := "synthetic release installer"
+	name := "HomeBills-0.9.14-setup-win64.exe"
+	target := releaseBase + "v0.9.14/" + name
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data)))
+	for _, current := range []string{"0.9.13", "0.9.13.1", "0.9.14"} {
+		t.Run(current, func(t *testing.T) {
+			client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+					t.Fatal("unexpected credential")
+				}
+				switch r.URL.String() {
+				case endpoint:
+					return response(200, fixture("v0.9.14", name, target, digest, "uploaded", len(data), false, false)), nil
+				case target:
+					return response(200, data), nil
+				default:
+					t.Fatal("unexpected URL")
+					return nil, nil
+				}
+			})}
+			o, e := Check(context.Background(), client, current)
+			if e != nil || o.Available != (current != "0.9.14") || o.Downloadable != o.Available {
+				t.Fatal(o, e)
+			}
+			if o.Downloadable {
+				var b bytes.Buffer
+				if e = Download(context.Background(), client, o, &b); e != nil || b.String() != data {
+					t.Fatal(e)
+				}
+			}
+		})
+	}
+}

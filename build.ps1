@@ -13,7 +13,7 @@ try {
     go vet ./...
     if ($LASTEXITCODE) { throw 'Vet failed' }
     New-Item -ItemType Directory -Force -Path build/bin | Out-Null
-    go build -tags production -ldflags '-H windowsgui' -o build/bin/HomeBills.exe .
+    go build -trimpath -tags production -ldflags '-H windowsgui' -o build/bin/HomeBills.exe .
     if ($LASTEXITCODE) { throw 'Build failed' }
     Write-Output 'Ready: build/bin/HomeBills.exe'
 } finally { Pop-Location }

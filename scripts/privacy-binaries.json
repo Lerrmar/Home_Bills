@@ -1,0 +1,88 @@
+{
+  "docs/audit/0910/dark-480.png": [
+    "906ca4b3128f911f52e545dbe7465017639a31b5624556bc537fbfe62b8a933e"
+  ],
+  "docs/audit/0910/dark-720.png": [
+    "2f9d1551dd35b37d7e9a60eb6ff4d9cf97013571c9f63659a2e3106aa7d9fa2f"
+  ],
+  "docs/audit/0910/light-1120.png": [
+    "08b4c4df4a331eafc7e2dd83d7a7f18d1e0fd768682141af181ef6445a2faec1"
+  ],
+  "docs/audit/0912/dark-1366-settings.jpg": [
+    "3cc9c8598a6e9001ec8c0ef9b862d4b70fd1e2ccc99d44879bcf075a7f0d3502"
+  ],
+  "docs/audit/0912/dark-640-overview.jpg": [
+    "9884d4aa9e7b8fe9b08b380a1a3ca1bc56ab84585221cdca51fe861b04e34619"
+  ],
+  "docs/audit/0912/light-1366-overview.jpg": [
+    "30c6f2e6171e0fd7855ce8656c8fff1b48736286a3cd726343660eeccae5f2cb"
+  ],
+  "docs/audit/evidence-096/chart-dark.jpg": [
+    "c0641a623d750f2d399771ea637644982d83f66cc3033c5c7a3a0415cc600662"
+  ],
+  "docs/audit/evidence-096/dark-overview.jpg": [
+    "63d2f836ee9bbeb2ae0c7ac76299f90b92634cb658129cc36deb2e30b7561f00"
+  ],
+  "docs/audit/evidence-096/empty.jpg": [
+    "9d329ed085b2851f81d97b71ea25d48a987201dc169ff216bc92460576eaaa90"
+  ],
+  "docs/audit/evidence-096/hidden-payment.jpg": [
+    "dbdb5ef31f477cd75d1148196f6efe910286400871222d5930a210429be08c8a"
+  ],
+  "docs/audit/evidence-096/notice-target.jpg": [
+    "a0b4c94417dd599049b6ed7752a9faf36e72caec205b695f5744ac84315ab027"
+  ],
+  "docs/audit/evidence-096/overview-light.jpg": [
+    "a4b069499a61713b838f5ba5e2466cc019298527f97fcb244ca6c2d6eed29cb4"
+  ],
+  "docs/audit/evidence/user-empty.jpg": [
+    "9a52aa93ec6902b032b784635e0816ad1e28fc0b0e8b4c4c21145e8e54cc326f"
+  ],
+  "docs/audit/evidence/user-import.jpg": [
+    "61a59f2a9631519fbe699de621c9741e974611e31be912eda1e2e534076fdd8a"
+  ],
+  "docs/audit/evidence/user-initial.jpg": [
+    "d7f65d284e199446739b0401965b77e6369984a00efaaf2af650d9d719553b80"
+  ],
+  "docs/audit/evidence/user-paid.jpg": [
+    "5cd8518e0d4b3534c2267f2b98a360a25e2b796c4794f0d07a5cec720b1cdbd6"
+  ],
+  "docs/audit/evidence/user-payment.jpg": [
+    "8f9d6abec36ac1f5036b31c0f4c37c4b2f03a6f8d681d6f9bf3d92072b35a8ff"
+  ],
+  "docs/audit/evidence/user-reset-confirm.jpg": [
+    "4b6191dca94744a0b73c56ab04f778243be3652556c329123ed06a9b1a4dbd54"
+  ],
+  "docs/audit/screenshots/finance-hidden-paid.webp": [
+    "cabc66848858d30db01af78725e134a6b29c3be638a56338e8694f5a4f7a6216"
+  ],
+  "docs/audit/visual-evidence/all-sections.jpg": [
+    "018d77ee0e03b84d4500ee9aa637ae2acfd9990c80b64f65db2189303917152a"
+  ],
+  "docs/audit/visual-evidence/narrow-window.jpg": [
+    "dd8bdcfc06fa9232d55d67a30e7b7a64bdbe453d12fed31d1a0319089b0912e4"
+  ],
+  "docs/audit/visual-evidence/navigation-scroll.jpg": [
+    "2a8ac584ac06433b70a027edbc4e708da10eb34b411845fbede299d23b2429bf"
+  ],
+  "docs/audit/visual-evidence/overview-style.jpg": [
+    "955ed9138d3d89f90e214e76b57a8bd9e009ff08c88b6a210ea7fdb2377d036c"
+  ],
+  "frontend/src/kvitan.webp": [
+    "6e19c2d9d61036b7d3f0a35e64af52da231daef9e8b6050044b15500b3dabd58"
+  ],
+  "homebills_windows_amd64.syso": [
+    "57f18ae8e715eda98218dce2fd3b5e54036aa839dcb704ce1c80ea2661b1b064",
+    "7cc9508371109cb4c46add1bf591a35ffd1f5a71b7914db1dacfa151be600abc",
+    "ba0d848b0363a9c7e5a9227e0edbb05b13afe6368bbf9f6570794fa92d5a296e"
+  ],
+  "packaging/HomeBills.ico": [
+    "ef32ac7de64974646868d012e8d18a7b46e48191e5e9bcfc054f55d2d1d7484b"
+  ],
+  "packaging/HomeBills.png": [
+    "cc156e5a1a09c11f7a5a0e21d32dfe61fd31305b47feb34a701795fba896ef4c"
+  ],
+  "packaging/wizard.bmp": [
+    "5195aada3226f20e0b757b89b2a4bc29f85031d70e83c1896492ec1fbd3f2322"
+  ]
+}

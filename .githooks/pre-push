@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_ref" in
+    "(delete)") continue ;;
+  esac
+  python scripts/privacy_guard.py --history --ref "$local_sha" || exit 1
+done

@@ -53,3 +53,23 @@ HomeBills-research*.json
 build/release/
 build/release-stage/
 *.part
+
+# Additional private artifacts (never commit, even if renamed; privacy gate checks content).
+*.pem
+*.key
+*.pfx
+*.p12
+*.har
+*.dump
+*.dmp
+*.bak
+*.old
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+*.bz2
+*.xz
+*.zst
+__pycache__/
