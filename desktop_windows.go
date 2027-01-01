@@ -26,6 +26,10 @@ type Desktop struct {
 	background                   backgroundState
 	releaseMu                    sync.Mutex
 	offer                        update.Offer
+	updateProgress               UpdateProgress
+	updateCancel                 context.CancelFunc
+	updateDone                   chan struct{}
+	updateClosing                bool
 }
 
 func (d *Desktop) startup(ctx context.Context) { d.ctx = ctx; d.startBackground(ctx) }

@@ -262,3 +262,46 @@ func TestTransferPreviewExactBytesAcrossProfiles(t *testing.T) {
 		t.Fatal("watch enabled", e)
 	}
 }
+
+func TestBackupProgress(t *testing.T) {
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	path := filepath.Join(t.TempDir(), "synthetic.homebills")
+	var last, total int64
+	var snapshots int
+	if e = s.BackupProgress(context.Background(), path, func(stage string, n, size int64) {
+		switch stage {
+		case "backup-snapshot":
+			snapshots++
+			if n != 0 || size != 0 {
+				t.Fatal("invented snapshot progress")
+			}
+		case "backup-copy":
+			if n < last || n > size || size <= 0 {
+				t.Fatal("invalid progress")
+			}
+			last = n
+			total = size
+		default:
+			t.Fatal("unexpected stage")
+		}
+	}); e != nil {
+		t.Fatal(e)
+	}
+	f, e := os.Stat(path)
+	if e != nil || snapshots != 1 || last != total || last != f.Size() {
+		t.Fatal("backup progress does not match file")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelled := filepath.Join(t.TempDir(), "cancelled.homebills")
+	if s.BackupProgress(ctx, cancelled, nil) == nil {
+		t.Fatal("cancelled backup accepted")
+	}
+	if _, e = os.Stat(cancelled); !os.IsNotExist(e) {
+		t.Fatal("partial backup retained")
+	}
+}

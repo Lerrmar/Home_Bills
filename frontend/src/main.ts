@@ -223,10 +223,35 @@ void start();
 export {};
 
 const updateCheck=el<HTMLButtonElement>('update-check'),updateDownload=el<HTMLButtonElement>('update-download');
-let updateBusy=false;
-updateCheck.onclick=async()=>{if(updateBusy||!state)return;updateBusy=true;updateCheck.disabled=true;updateDownload.hidden=true;el('update-status').textContent='Проверяем опубликованный релиз GitHub…';
-try{const offer=await window.go!.main!.Desktop!.CheckUpdate();el('update-status').textContent=(offer.available?'Версия '+offer.version+'. ':'')+offer.message;updateDownload.hidden=!offer.downloadable;}
-catch(err){el('update-status').textContent=typeof err==='string'?err:'GitHub недоступен. Приложение работает локально.';}finally{updateBusy=false;updateCheck.disabled=false;}};
-updateDownload.onclick=async()=>{if(updateBusy||workActive())return;updateBusy=true;busy=true;setControls();updateCheck.disabled=true;updateDownload.disabled=true;el('update-status').textContent='Создаём страховочную копию и проверяем установщик…';
-try{const saved=await window.go!.main!.Desktop!.DownloadUpdate();el('update-status').textContent=saved?'Установщик сохранён и SHA-256 совпадает. Закройте Home Bills (включая трей) и запустите файл вручную. Страховочная копия сохранена.':'Выбор отменён.';}
-catch(err){el('update-status').textContent=typeof err==='string'?err:'Не удалось сохранить проверенный установщик.';}finally{updateBusy=false;busy=false;setControls();updateCheck.disabled=false;updateDownload.disabled=false;}};
+const updateFolder=el<HTMLButtonElement>('update-folder'),updateCancel=el<HTMLButtonElement>('update-cancel'),updateOpen=el<HTMLButtonElement>('update-open'),updateInstall=el<HTMLButtonElement>('update-install');
+const updateBar=el<HTMLProgressElement>('update-progress');
+let updateBusy=false, chosenUpdateFolder='', offerSize=0;
+const updateAPI=()=>window.go!.main!.Desktop!;
+const updateError=(err:unknown)=>typeof err==='string'?err:err instanceof Error?err.message:'Операция не выполнена. Повторите попытку.';
+const updateStatus=(s:string)=>{if(el('update-status').textContent!==s)el('update-status').textContent=s;};
+const bytes=(n:number)=>n>=1048576?(n/1048576).toFixed(2)+' МиБ':(n/1024).toFixed(1)+' КиБ';
+function showUpdatePaths(){el('update-path').textContent=chosenUpdateFolder?'Папка сохранения: '+chosenUpdateFolder:'Выберите локальную папку.';el('update-bytes').textContent=offerSize?'Размер установщика: '+bytes(offerSize):'';}
+function renderUpdate(p:import('./documents.js').UpdateProgress){
+ if(!p.stage)return;
+ updateStatus(p.message); if(p.path)el('update-path').textContent='Установщик: '+p.path;
+ el('update-backup').textContent=p.backup?'Страховочная копия: '+p.backup:'';
+ updateBar.hidden=!p.running&&!p.ready;
+ if(p.total>0){updateBar.max=p.total;updateBar.value=Math.min(p.done,p.total);}else updateBar.removeAttribute('value');
+ el('update-bytes').textContent=p.total>0?bytes(p.done)+' / '+bytes(p.total)+' · '+Math.floor(Math.min(100,p.done/p.total*100))+'%'+(p.speed?' · '+bytes(p.speed)+'/с':''):'';
+ updateOpen.hidden=!p.path||p.running;
+ updateInstall.hidden=!p.ready||p.running;
+ updateCancel.hidden=!p.running;
+ updateDownload.textContent=p.stage==='error'||p.stage==='cancelled'?'Повторить загрузку':'Скачать установщик с проверкой SHA-256';
+}
+updateCheck.onclick=async()=>{if(updateBusy||!state)return;updateBusy=true;updateCheck.disabled=true;updateDownload.hidden=true;el('update-panel').hidden=true;updateStatus('Проверяем опубликованный релиз GitHub…');
+try{const offer=await updateAPI().CheckUpdate();updateStatus((offer.available?'Версия '+offer.version+'. ':'')+offer.message);updateDownload.hidden=!offer.downloadable;
+ if(offer.downloadable){offerSize=offer.size;let initial='';try{initial=localStorage.getItem('homebills-update-folder')||'';}catch{}chosenUpdateFolder=await updateAPI().UpdateFolder(initial);el('update-panel').hidden=false;updateBar.hidden=true;updateOpen.hidden=true;updateInstall.hidden=true;updateCancel.hidden=true;el('update-backup').textContent='';updateDownload.textContent='Скачать установщик с проверкой SHA-256';showUpdatePaths();}
+}catch(err){updateStatus(updateError(err));}finally{updateBusy=false;updateCheck.disabled=false;}};
+updateFolder.onclick=async()=>{if(updateBusy)return;try{const p=await updateAPI().ChooseUpdateFolder(chosenUpdateFolder);if(p){chosenUpdateFolder=p;try{localStorage.setItem('homebills-update-folder',p);}catch{}showUpdatePaths();}}catch(e){updateStatus(updateError(e));}};
+updateCancel.onclick=async()=>{updateCancel.disabled=true;try{await updateAPI().CancelUpdate();updateStatus('Отменяем операцию…');}catch(e){updateStatus(updateError(e));}};
+updateOpen.onclick=async()=>{try{await updateAPI().OpenUpdateFolder();}catch(e){updateStatus(updateError(e));}};
+updateInstall.onclick=async()=>{if(updateBusy)return;try{await updateAPI().InstallUpdate();updateStatus('Установщик запущен. При необходимости завершите Home Bills через трей.');}catch(e){updateStatus(updateError(e));}};
+updateDownload.onclick=async()=>{if(updateBusy||workActive())return;if(!chosenUpdateFolder){updateStatus('Сначала выберите папку сохранения.');return;}updateBusy=true;busy=true;setControls();updateCheck.disabled=true;updateDownload.disabled=true;updateFolder.disabled=true;updateCancel.disabled=false;updateOpen.hidden=true;updateInstall.hidden=true;updateStatus('Подготовка…');
+ let active=true;let timer:number|undefined;
+ const poll=async()=>{try{const p=await updateAPI().GetUpdateProgress();if(active)renderUpdate(p);}catch{}if(active)timer=window.setTimeout(poll,400);};
+ try{const task=updateAPI().DownloadUpdate(chosenUpdateFolder);timer=window.setTimeout(poll,150);await task;}catch(err){updateStatus(updateError(err));}finally{active=false;window.clearTimeout(timer);try{renderUpdate(await updateAPI().GetUpdateProgress());}catch{}updateBusy=false;busy=false;setControls();updateCheck.disabled=false;updateDownload.disabled=false;updateFolder.disabled=false;updateCancel.hidden=true;}};

@@ -335,3 +335,9 @@ dialog{overflow-wrap:anywhere;scroll-padding:8px}
 @media(max-width:900px){.kit-companion #kitten{grid-column:1;grid-row:1}.kit-message{grid-column:2;grid-row:1}}
 .about-brand{display:flex;gap:14px;align-items:center;margin:10px 0}
 .about-brand img{flex:none}
+
+/* Verified update: same paper palette, native progress semantics, no animation. */
+.update-panel { margin-top: 12px; padding: 14px; border: 1px solid currentColor; border-radius: 12px; }
+.update-panel p { overflow-wrap: anywhere; margin: 8px 0; }
+.update-panel progress { width: 100%; height: 18px; accent-color: #398665; }
+.update-panel[hidden], .update-panel [hidden] { display: none !important; }

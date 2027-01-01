@@ -54,6 +54,28 @@ func vacuum(ctx context.Context, c *sql.Conn, path string) error {
 	return e
 }
 func (s *Store) Backup(ctx context.Context, path string) error {
+	return s.BackupProgress(ctx, path, nil)
+}
+
+type copyProgress struct {
+	w        io.Writer
+	n, total int64
+	report   func(string, int64, int64)
+}
+
+func (p *copyProgress) Write(b []byte) (int, error) {
+	n, e := p.w.Write(b)
+	p.n += int64(n)
+	if p.report != nil {
+		p.report("backup-copy", p.n, p.total)
+	}
+	return n, e
+}
+
+func (s *Store) BackupProgress(ctx context.Context, path string, report func(string, int64, int64)) error {
+	if report != nil {
+		report("backup-snapshot", 0, 0)
+	}
 	if !validBackupPath(path) || importer.WatchDirectory(filepath.Dir(path)) != nil {
 		return errors.New("Выберите новый локальный файл .homebills")
 	}
@@ -72,7 +94,16 @@ func (s *Store) Backup(ctx context.Context, path string) error {
 	if e != nil {
 		return e
 	}
-	return importer.WriteNewFile(path, func(w io.Writer) error { return importer.CopyStableFile(ctx, snapshot, w) })
+	info, e := os.Stat(snapshot)
+	if e != nil {
+		return e
+	}
+	if report != nil {
+		report("backup-copy", 0, info.Size())
+	}
+	return importer.WriteNewFile(path, func(w io.Writer) error {
+		return importer.CopyStableFile(ctx, snapshot, &copyProgress{w: w, total: info.Size(), report: report})
+	})
 }
 
 type queryer interface {

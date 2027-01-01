@@ -14,6 +14,13 @@ func (s *Service) Backup(path string) error {
 
 // BackupContext lets the native worker cancel waiting and copying on exit.
 func BackupContext(parent context.Context, s *Service, path string) error {
+	return BackupContextProgress(parent, s, path, nil)
+}
+
+func BackupContextProgress(parent context.Context, s *Service, path string, report func(string, int64, int64)) error {
+	if report != nil {
+		report("backup-wait", 0, 0)
+	}
 	if s.repo == nil {
 		return errors.New("Локальная база недоступна")
 	}
@@ -30,7 +37,16 @@ func BackupContext(parent context.Context, s *Service, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if e := s.repo.Backup(ctx, path); e != nil {
+	var e error
+	if repo, ok := s.repo.(*storage.Store); ok {
+		e = repo.BackupProgress(ctx, path, report)
+	} else {
+		e = s.repo.Backup(ctx, path)
+	}
+	if e != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errors.New("Не удалось сохранить копию. Выберите новый локальный файл и проверьте свободное место")
 	}
 	return nil

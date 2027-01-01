@@ -163,6 +163,7 @@ func (d *Desktop) beforeClose(ctx context.Context) bool {
 	return false
 }
 func (d *Desktop) shutdown(ctx context.Context) {
+	d.stopUpdate()
 	if d.background.cancel != nil {
 		d.background.cancel()
 	}

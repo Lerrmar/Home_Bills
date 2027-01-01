@@ -10,8 +10,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type transport func(*http.Request) (*http.Response, error)
@@ -204,4 +207,68 @@ func TestThreeComponentUpgradeFromBothReleasedClients(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProgressAndVerify(t *testing.T) {
+	data := "synthetic installer"
+	o := Offer{Downloadable: true, asset: asset{Name: "a.exe", URL: releaseBase + "v0.9.14/a.exe", Size: int64(len(data)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data)))}}
+	c := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Accept") != "application/octet-stream" || r.Header.Get("Authorization") != "" {
+			t.Fatal("incorrect asset headers")
+		}
+		return response(200, data), nil
+	})}
+	var b bytes.Buffer
+	var last int64
+	if e := DownloadProgress(context.Background(), c, o, &b, func(n int64) {
+		if n <= last {
+			t.Fatal("non-monotonic")
+		}
+		last = n
+	}); e != nil || last != int64(len(data)) {
+		t.Fatal(e, last)
+	}
+	if e := Verify(o, &b); e != nil {
+		t.Fatal(e)
+	}
+	if Verify(o, strings.NewReader("changed")) == nil {
+		t.Fatal("modified file accepted")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if DownloadProgress(ctx, c, o, io.Discard, nil) == nil {
+		t.Fatal("cancelled download")
+	}
+}
+
+func TestPublicReleaseDownload(t *testing.T) {
+	folder := os.Getenv("HB_TEST_PUBLIC_RELEASE")
+	if folder == "" {
+		t.Skip("opt-in real public release download")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	o, e := Check(ctx, Client(), "0.9.13")
+	if e != nil || !o.Downloadable || o.Version != "0.9.14" {
+		t.Fatalf("expected public 0.9.14: %s %v", o.Version, e)
+	}
+	f, e := os.OpenFile(filepath.Join(folder, o.Filename()), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if e != nil {
+		t.Fatal("create test output")
+	}
+	defer f.Close()
+	var n int64
+	if e = DownloadProgress(ctx, Client(), o, f, func(v int64) { n = v }); e != nil || n != o.Size {
+		t.Fatalf("download: %v bytes=%d expected=%d", e, n, o.Size)
+	}
+	if e = f.Sync(); e != nil {
+		t.Fatal("sync")
+	}
+	if _, e = f.Seek(0, 0); e != nil {
+		t.Fatal("seek")
+	}
+	if e = Verify(o, f); e != nil {
+		t.Fatal(e)
+	}
+	t.Logf("Real public release %s, %d bytes, SHA-256 verified", o.Version, n)
 }

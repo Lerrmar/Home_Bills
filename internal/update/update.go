@@ -57,6 +57,7 @@ type Offer struct {
 	Version      string `json:"version"`
 	Available    bool   `json:"available"`
 	Downloadable bool   `json:"downloadable"`
+	Size         int64  `json:"size"`
 	Message      string `json:"message"`
 	asset        asset
 }
@@ -74,28 +75,30 @@ type release struct {
 	Assets     []asset `json:"assets"`
 }
 
+var errRedirect = errors.New("redirect rejected")
+
 func Client() *http.Client {
-	return &http.Client{Timeout: 4 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &http.Client{Timeout: 15 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > 4 || req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Port() != "" {
-			return errors.New("Небезопасное перенаправление")
+			return errRedirect
 		}
 		host := req.URL.Hostname()
 		if len(via) > 0 && via[0].URL.Hostname() == "api.github.com" {
-			return errors.New("Перенаправление API отклонено")
+			return errRedirect
 		}
 		if host != "release-assets.githubusercontent.com" && host != "objects.githubusercontent.com" {
-			return errors.New("Неизвестный сервер загрузки")
+			return errRedirect
 		}
 		return nil
 	}}
 }
-func request(ctx context.Context, c *http.Client, target string) (*http.Response, error) {
+func request(ctx context.Context, c *http.Client, target, accept string) (*http.Response, error) {
 	r, e := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if e != nil {
 		return nil, e
 	}
 	r.Header.Set("User-Agent", "HomeBills")
-	r.Header.Set("Accept", "application/vnd.github+json")
+	r.Header.Set("Accept", accept)
 	return c.Do(r)
 }
 
@@ -109,6 +112,10 @@ func connectionError(err error) error {
 	var invalid x509.CertificateInvalidError
 	var hostname x509.HostnameError
 	switch {
+	case errors.Is(err, context.Canceled):
+		return errors.New("Операция отменена")
+	case errors.Is(err, errRedirect):
+		return errors.New("GitHub перенаправил запрос на недопустимый адрес. Загрузка остановлена.")
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("GitHub не ответил вовремя. Проверьте интернет и повторите проверку.")
 	case errors.As(err, &dns):
@@ -126,7 +133,7 @@ func Check(ctx context.Context, c *http.Client, current string) (Offer, error) {
 	if !ok {
 		return Offer{}, errors.New("Неизвестная текущая версия")
 	}
-	r, e := request(ctx, c, endpoint)
+	r, e := request(ctx, c, endpoint, "application/vnd.github+json")
 	if e != nil {
 		return Offer{}, connectionError(e)
 	}
@@ -171,6 +178,7 @@ func Check(ctx context.Context, c *http.Client, current string) (Offer, error) {
 		}
 		result.Downloadable = true
 		result.asset = a
+		result.Size = a.Size
 		result.Message = "Доступен установщик с SHA-256. Перед сохранением будет создана резервная копия."
 	}
 	return result, nil
@@ -180,6 +188,11 @@ func (o Offer) Filename() string { return o.asset.Name }
 // Download writes only the exact asset validated by Check; caller owns a new file
 // and removes it on ANY failure. It never executes a downloaded file.
 func Download(ctx context.Context, c *http.Client, o Offer, w io.Writer) error {
+	return DownloadProgress(ctx, c, o, w, nil)
+}
+
+// DownloadProgress reports successfully written bytes, never estimated bytes.
+func DownloadProgress(ctx context.Context, c *http.Client, o Offer, w io.Writer, progress func(int64)) error {
 	a := o.asset
 	if !o.Downloadable || a.Name == "" || a.Size <= 0 || a.Size > maxAsset {
 		return errors.New("Сначала проверьте наличие обновления")
@@ -188,18 +201,65 @@ func Download(ctx context.Context, c *http.Client, o Offer, w io.Writer) error {
 	if e != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil {
 		return errors.New("Неверный адрес релиза")
 	}
-	r, e := request(ctx, c, a.URL)
+	r, e := request(ctx, c, a.URL, "application/octet-stream")
 	if e != nil {
-		return errors.New("Не удалось скачать установщик")
+		return connectionError(e)
 	}
 	defer r.Body.Close()
 	if r.StatusCode != 200 {
-		return errors.New("Установщик недоступен")
+		return fmt.Errorf("Сервер загрузки ответил HTTP %d. Повторите попытку.", r.StatusCode)
+	}
+	if r.ContentLength > 0 && r.ContentLength != a.Size {
+		return errors.New("Размер ответа не совпадает с опубликованным размером")
 	}
 	h := sha256.New()
-	n, e := io.Copy(io.MultiWriter(w, h), io.LimitReader(r.Body, a.Size+1))
-	if e != nil || n != a.Size || "sha256:"+hex.EncodeToString(h.Sum(nil)) != strings.ToLower(a.Digest) {
-		return errors.New("Проверка SHA-256 или размера не пройдена. Файл не сохранён")
+	var n int64
+	buf := make([]byte, 128<<10)
+	body := io.LimitReader(r.Body, a.Size+1)
+	for {
+		if err := ctx.Err(); err != nil {
+			return connectionError(err)
+		}
+		k, readErr := body.Read(buf)
+		if k > 0 {
+			m, err := w.Write(buf[:k])
+			if err != nil || m != k {
+				return errors.New("Не удалось записать установщик на диск. Проверьте свободное место и права доступа.")
+			}
+			h.Write(buf[:k])
+			n += int64(k)
+			if progress != nil {
+				progress(n)
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			if ctx.Err() != nil {
+				return connectionError(ctx.Err())
+			}
+			return errors.New("Соединение прервалось при скачивании. Повторите попытку.")
+		}
+	}
+	if n != a.Size {
+		return errors.New("Размер установщика не совпадает. Файл не сохранён")
+	}
+	if "sha256:"+hex.EncodeToString(h.Sum(nil)) != strings.ToLower(a.Digest) {
+		return errors.New("Проверка SHA-256 не пройдена. Файл не сохранён")
+	}
+	return nil
+}
+
+// Verify validates local bytes again before the user explicitly starts setup.
+func Verify(o Offer, r io.Reader) error {
+	if !o.Downloadable || o.asset.Size <= 0 || o.asset.Size > maxAsset {
+		return errors.New("Нет проверенного релиза")
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(r, o.asset.Size+1))
+	if err != nil || n != o.asset.Size || "sha256:"+hex.EncodeToString(h.Sum(nil)) != strings.ToLower(o.asset.Digest) {
+		return errors.New("Установщик изменён или повреждён. Скачайте его снова.")
 	}
 	return nil
 }
