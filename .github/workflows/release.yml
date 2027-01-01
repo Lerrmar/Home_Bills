@@ -10,6 +10,8 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +25,13 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Read exact release version
+        id: version
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content internal/domain/preferences.go -Raw), 'const Version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
+          if (!$version) { throw 'Invalid release version' }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Inno Setup
         shell: pwsh
         run: |
@@ -45,7 +54,8 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    # A specific, explicit main commit requests publication; ordinary pushes do not.
+    if: (github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Home Bills release')
     runs-on: windows-2022
     permissions:
       contents: write
@@ -54,12 +64,37 @@ jobs:
         with:
           name: HomeBills-win64
           path: dist
-      - name: Publish tested tag
+      - name: Publish verified release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          HB_VERSION: ${{ needs.build.outputs.version }}
         run: |
           $files = @(Get-ChildItem dist -File | Select-Object -ExpandProperty FullName)
           if ($files.Count -ne 3) { throw 'Unexpected release contents' }
-          gh release create "$env:GITHUB_REF_NAME" @files --repo "$env:GITHUB_REPOSITORY" --verify-tag --title "Home Bills $env:GITHUB_REF_NAME" --generate-notes
+          if ($env:HB_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          $tag = "v$env:HB_VERSION"
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -ne $tag) { throw 'Tag/version mismatch' }
+          } else {
+            # Create an immutable tag at the exact tested commit, never move an existing tag.
+            gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA" | Out-Null
+            if ($LASTEXITCODE) { throw 'Tag creation failed (existing tags are never moved)' }
+          }
+          gh release create $tag @files --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "Home Bills $tag" --notes "Windows x64. Explicit update; close Home Bills before setup. Local database and PDF stay on your computer. Verify SHA256SUMS.txt. Unsigned installer."
+          if ($LASTEXITCODE) { throw 'Draft creation failed' }
+          $json = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
+          if ($LASTEXITCODE) { throw 'Could not verify release metadata' }
+          $release = @(($json | ConvertFrom-Json) | Where-Object { $_.tag_name -eq $tag })
+          if ($release.Count -ne 1 -or !$release[0].draft -or $release[0].assets.Count -ne 3) { throw 'Unexpected draft assets' }
+          foreach ($file in $files) {
+            $local = Get-Item -LiteralPath $file
+            $asset = @($release[0].assets | Where-Object { $_.name -eq $local.Name })
+            $digest = "sha256:$((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant())"
+            if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or $asset[0].size -ne $local.Length -or $asset[0].digest -ne $digest) { throw 'Release asset verification failed; draft not published' }
+            Write-Output "Verified $($local.Name): $digest"
+          }
+          gh release edit $tag --repo "$env:GITHUB_REPOSITORY" --draft=false --latest
           if ($LASTEXITCODE) { throw 'Release publication failed' }
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
+          if ($LASTEXITCODE) { throw 'Release verification failed' }
