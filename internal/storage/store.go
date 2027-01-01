@@ -11,15 +11,16 @@ import (
 	"time"
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
+	"github.com/Lerrmar/Home_Bills/internal/importer"
 	_ "modernc.org/sqlite"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const SchemaVersion = 9
+const SchemaVersion = 10
 
-var migrationFiles = []string{"migrations/001_preferences.sql", "migrations/002_catalog.sql", "migrations/003_documents.sql", "migrations/004_recognition.sql", "migrations/005_paymentqr.sql", "migrations/006_payments.sql", "migrations/007_automation.sql", "migrations/008_folder_watch.sql", "migrations/009_notifications.sql"}
+var migrationFiles = []string{"migrations/001_preferences.sql", "migrations/002_catalog.sql", "migrations/003_documents.sql", "migrations/004_recognition.sql", "migrations/005_paymentqr.sql", "migrations/006_payments.sql", "migrations/007_automation.sql", "migrations/008_folder_watch.sql", "migrations/009_notifications.sql", "migrations/010_meters.sql"}
 
 type Store struct {
 	db  *sql.DB
@@ -48,7 +49,16 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, "homebills.sqlite3"))
+	if err = importer.WatchDirectory(dir); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, "homebills.sqlite3")
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if err = importer.ValidateLocalFile(path + suffix); err != nil {
+			return nil, err
+		}
+	}
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
 	}
@@ -62,6 +72,9 @@ func Open(dir string) (*Store, error) {
 		return fail(err)
 	}
 	if _, err = db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		return fail(err)
+	}
+	if _, err = db.ExecContext(ctx, "PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL"); err != nil {
 		return fail(err)
 	}
 	if err = migrate(ctx, db); err != nil {
@@ -126,3 +139,14 @@ func (s *Store) SavePreferences(ctx context.Context, p domain.Preferences) error
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) CheckIntegrity(ctx context.Context) error {
+	var status string
+	if e := s.db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&status); e != nil {
+		return e
+	}
+	if status != "ok" {
+		return errors.New("Обнаружена ошибка SQLite")
+	}
+	return noRows(ctx, s.db, "PRAGMA foreign_key_check")
+}

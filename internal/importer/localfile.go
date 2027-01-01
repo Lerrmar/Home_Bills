@@ -70,3 +70,19 @@ func (c *cancelReader) Read(b []byte) (int, error) {
 	}
 	return c.r.Read(b)
 }
+
+// ValidateLocalFile checks a storage path before SQLite opens it. A missing file
+// is permitted for a new database; existing links, devices and reparse points are not.
+func ValidateLocalFile(path string) error {
+	if !LocalPath(path) || WatchDirectory(filepath.Dir(path)) != nil {
+		return ErrRead
+	}
+	info, e := os.Lstat(path)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil || !info.Mode().IsRegular() || !plainPath(path) {
+		return ErrRead
+	}
+	return nil
+}

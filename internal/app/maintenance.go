@@ -46,3 +46,16 @@ func (s *Service) DeleteArchived(kind string, id int64) error {
 	}
 	return nil
 }
+
+func (s *Service) CheckIntegrity() error {
+	r, ok := s.repo.(interface{ CheckIntegrity(context.Context) error })
+	if !ok {
+		return errors.New("База недоступна")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if e := r.CheckIntegrity(ctx); e != nil {
+		return errors.New("Проверка целостности не пройдена или прервана. Сохраните имеющиеся копии; не сбрасывайте базу")
+	}
+	return nil
+}

@@ -104,35 +104,13 @@ func ReadPDF(ctx context.Context, path string) ([]byte, error) {
 	if info.Size() > domain.MaxPDFBytes {
 		return nil, ErrTooLarge
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, ErrRead
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, ErrRead
-	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	data, err := io.ReadAll(io.LimitReader(f, domain.MaxPDFBytes+1))
-	if err != nil {
-		return nil, ErrRead
-	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err = CheckPDF(data); err != nil {
-		return nil, err
-	}
-	return data, nil
+	return readStable(ctx, path, info)
 }
 
 // FolderPDFs reads only the selected directory (not recursive), without following
 // symbolic links, and bounds enumeration as well as the returned batch.
 func FolderPDFs(path string) ([]string, bool, error) {
-	if !LocalPath(path) {
+	if WatchDirectory(path) != nil {
 		return nil, false, ErrRead
 	}
 	info, err := os.Lstat(path)

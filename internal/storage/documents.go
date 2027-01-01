@@ -207,3 +207,25 @@ func (s *Store) SaveRecognitionQR(ctx context.Context, id int64, r domain.Recogn
 	_, err = resultID(res, err, id)
 	return err
 }
+
+// PaymentCandidate reads only the requested document and a consistent view of
+// the account, competing versions and payments. No other QR payload is decoded.
+func (s *Store) PaymentCandidate(ctx context.Context, id int64) (domain.Document, string, string, error) {
+	var d domain.Document
+	var raw, number, code string
+	e := s.db.QueryRowContext(ctx, `SELECT d.id,d.period,d.amount,d.qr_json,a.external_account_number,coalesce(v.code,'')
+ FROM documents d JOIN accounts a ON a.id=d.account_id JOIN properties p ON p.id=a.property_id JOIN providers v ON v.id=a.provider_id
+ WHERE d.id=? AND d.active=1 AND d.confirmed=1 AND d.amount>0 AND a.active=1 AND p.active=1 AND v.active=1 AND coalesce(v.code,'')<>''
+ AND (d.preferred=1 OR NOT EXISTS(SELECT 1 FROM documents x WHERE x.active=1 AND x.account_id=d.account_id AND x.period=d.period AND x.id<>d.id))
+ AND NOT EXISTS(SELECT 1 FROM payments z WHERE z.account_id=d.account_id AND z.period=d.period AND z.voided_at='')`, id).Scan(&d.ID, &d.Period, &d.Amount, &raw, &number, &code)
+	if errors.Is(e, sql.ErrNoRows) {
+		return domain.Document{}, "", "", nil
+	}
+	if e != nil {
+		return d, "", "", e
+	}
+	if e = json.Unmarshal([]byte(raw), &d.QR); e != nil {
+		return d, "", "", e
+	}
+	return d, number, code, nil
+}

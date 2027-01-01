@@ -21,11 +21,13 @@ export type DocumentService={
  PreviewDocument(id:number):Promise<string>;
  LinkDocument(link:{id:number;propertyId:number|null;accountId:number|null;period:string;amount:number|null;accrued:number|null;confirmed:boolean;preferred:boolean}):Promise<void>;
  DecodeQRImage(png:string):Promise<string[]>;
+ RecognizeMeters(id:number,text:string):Promise<void>;
  RecognizeDocumentQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
  RetryDraftQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
  SetDocumentActive(id:number,active:boolean):Promise<void>;
 };
-export type DesktopService={ExportAnalytics(f:import("./analytics.js").Filter):Promise<boolean>;SaveBackup():Promise<boolean>;RestoreBackup(confirmation:string):Promise<string>;CleanLegacyProfiles(confirmation:string):Promise<number>;ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
+export type BackgroundSettings={tray:boolean;autostart:boolean;notifications:boolean;backup:boolean;status:string;trayAvailable:boolean};
+export type DesktopService={GetBackgroundSettings():Promise<BackgroundSettings>;SaveBackgroundSettings(p:BackgroundSettings):Promise<BackgroundSettings>;ExportAnalytics(f:import("./analytics.js").Filter):Promise<boolean>;SaveBackup():Promise<boolean>;RestoreBackup(confirmation:string):Promise<string>;CleanLegacyProfiles(confirmation:string):Promise<number>;ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;};
 const message=(err:unknown)=>typeof err==='string'?err:err instanceof Error?err.message:'Операция не выполнена';
@@ -221,9 +223,9 @@ async function recognizeIDs(ids:number[],retry=false,selectPeriod=true){
  let failed=0;
  for(let i=0;i<ids.length;i++){
   reportStatus('Распознаём PDF '+(i+1)+' / '+ids.length+'…');
-  let result:{text:string;status:string;codes:QRInput[]}={text:'',status:'error',codes:[]};
+  let result:{text:string;meterText:string;status:string;codes:QRInput[]}={text:'',meterText:'',status:'error',codes:[]};
   try{result=await extractPDF(await getService()!.PreviewDocument(ids[i]),png=>getService()!.DecodeQRImage(png));}catch{/* manual fallback */}
-  try{const svc=getService()!;if(retry)await svc.RetryDraftQR(ids[i],result.text,result.status,result.codes);else await svc.RecognizeDocumentQR(ids[i],result.text,result.status,result.codes);}catch{failed++;}
+  try{const svc=getService()!;if(retry)await svc.RetryDraftQR(ids[i],result.text,result.status,result.codes);else await svc.RecognizeDocumentQR(ids[i],result.text,result.status,result.codes);if(result.meterText&&result.meterText!==result.text)await svc.RecognizeMeters(ids[i],result.meterText);}catch{failed++;}
  }
  await refreshDocuments();await refreshCatalog();
  const months=[...new Set(documents.filter(d=>ids.includes(d.id)&&d.period).map(d=>d.period))];

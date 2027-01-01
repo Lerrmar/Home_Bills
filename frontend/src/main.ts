@@ -1,12 +1,13 @@
+import {initMeters,refreshMeters,metersBusy,type MeterService} from "./meters.js";
 import {initAnalytics,refreshAnalytics,analyticsBusy,type AnalyticsService} from "./analytics.js";
 import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService} from "./notifications.js";
-import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService} from "./documents.js";
+import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService,type BackgroundSettings} from "./documents.js";
 import {initCatalog, refreshCatalog, catalogBusy} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
-type Service = AnalyticsService & NotificationService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void>;GetWatchSettings():Promise<WatchSettings>;SaveWatchSettings(p:WatchSettings):Promise<WatchSettings>;ScanWatchFolder():Promise<{report:Report;pending:number[];waiting:number;message:string}> };
-declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
+type Service = MeterService & AnalyticsService & NotificationService & DocumentService & { CheckIntegrity():Promise<void>; Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void>;GetWatchSettings():Promise<WatchSettings>;SaveWatchSettings(p:WatchSettings):Promise<WatchSettings>;ScanWatchFolder():Promise<{report:Report;pending:number[];waiting:number;message:string}> };
+declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService } } ; runtime?: {EventsOn?(name:string,callback:()=>void):()=>void;OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const period = el<HTMLInputElement>('period');
 const themeGroup = el<HTMLFieldSetElement>('theme-group');
@@ -28,13 +29,15 @@ function render() {
 }
 const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
- if (!['overview','settings','catalog','documents','payments','notifications','analytics'].includes(page)) return;
- for (const id of ['overview','settings','catalog','documents','payments','notifications','analytics']) el(id).hidden = id !== page;
+ if (!['overview','settings','catalog','documents','payments','notifications','analytics','meters'].includes(page)) return;
+ for (const id of ['overview','settings','catalog','documents','payments','notifications','analytics','meters']) el(id).hidden = id !== page;
+ if(page==='settings')void loadBackground();
+ if(page==='meters')void refreshMeters();
  if(page==='analytics')void refreshAnalytics();
  if(page==='notifications')void refreshNotifications();
  if(page==='catalog')void refreshCatalog().catch(()=>report('Не удалось обновить справочник','error'));
  if(page==='documents'||page==='overview'||page==='payments')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
- el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'analytics' ? 'Статистика' : page === 'notifications' ? 'Уведомления' : 'Настройки';
+ el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'meters' ? 'Счётчики' : page === 'analytics' ? 'Статистика' : page === 'notifications' ? 'Уведомления' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
   const active = button.dataset.page === page; button.classList.toggle('active',active);
   if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
@@ -58,7 +61,7 @@ const resetDialog=el<HTMLDialogElement>('reset-dialog'), resetInput=el<HTMLInput
 let resetting=false;
 let watch:WatchSettings={folder:'',enabled:false,intervalSeconds:60};
 let watchReady=false,watchBusy=false;
-const workActive=()=>busy||watchBusy||documentsBusy()||catalogBusy()||notificationsBusy()||analyticsBusy();
+const workActive=()=>busy||watchBusy||documentsBusy()||catalogBusy()||notificationsBusy()||analyticsBusy()||metersBusy();
 function renderWatch(proposed?:boolean){
  el('watch-path').textContent=watch.folder||'Папка не выбрана';
  el<HTMLInputElement>('watch-enabled').checked=proposed??watch.enabled;
@@ -82,10 +85,10 @@ async function configureWatch(fn:()=>Promise<WatchSettings>,proposed?:boolean){
  finally{watchBusy=false;renderWatch();}
  scheduleWatch(0);
 }
-let watchTimer=0;
+let watchTimer=0,nextWatchDue=0;
 function scheduleWatch(delay=watch.intervalSeconds*1000,followup=false){
- window.clearTimeout(watchTimer);
- if(watchReady&&watch.enabled)watchTimer=window.setTimeout(()=>void pollWatch(followup),delay);
+ window.clearTimeout(watchTimer);nextWatchDue=0;
+ if(watchReady&&watch.enabled){nextWatchDue=Date.now()+delay;watchTimer=window.setTimeout(()=>{nextWatchDue=0;void pollWatch(followup)},delay);}
 }
 async function pollWatch(followup=false){
  if(!watchReady||!watch.enabled)return;
@@ -118,7 +121,7 @@ el('reset-form').addEventListener('submit',async e=>{
  finally{busy=false;resetting=false;resetInput.disabled=false;el<HTMLButtonElement>('reset-cancel').disabled=false;setControls();}
 });
 async function start() {
- try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!busy&&!resetting&&!document.querySelector("dialog[open]"))importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!busy&&!resetting&&!document.querySelector("dialog[open]"))importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);window.runtime?.EventsOn?.("homebills:background-tick",()=>{if(nextWatchDue&&Date.now()>=nextWatchDue&&!workActive())scheduleWatch(0);});void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
 const legacyDialog=el<HTMLDialogElement>('legacy-dialog'),legacyText=el<HTMLInputElement>('legacy-text'),legacySubmit=el<HTMLButtonElement>('legacy-submit');
@@ -148,6 +151,13 @@ el('backup-restore').onclick=()=>{if(!state||workActive())return;backupConfirm.v
 backupConfirm.oninput=()=>{backupSubmit.disabled=backing||backupConfirm.value!=='ВОССТАНОВИТЬ';};
 el('backup-cancel').onclick=()=>{if(!backing)backupDialog.close();};backupDialog.addEventListener('cancel',e=>{if(backing)e.preventDefault()});
 el<HTMLFormElement>('backup-form').onsubmit=e=>{e.preventDefault();if(backupConfirm.value!=='ВОССТАНОВИТЬ')return;void backupWork(async()=>{backupStatus('Проверяем и восстанавливаем копию…');const safety=await window.go!.main!.Desktop!.RestoreBackup(backupConfirm.value);if(!safety){backupStatus('Восстановление отменено.');return;}clearImportReport();state=await bridge()!.Bootstrap();await loadWatch();scheduleWatch();await refreshCatalog();await refreshDocuments();render();void refreshNotifications();backupStatus('База восстановлена. Автоимпорт выключен. Страховочная копия: '+safety);});};
+let bg:BackgroundSettings|undefined;
+const bgKeys=['tray','autostart','notifications','backup'] as const;
+function renderBackground(){for(const k of bgKeys){const c=el<HTMLInputElement>('bg-'+k);c.disabled=!bg;c.checked=bg?.[k]??false;}el<HTMLButtonElement>('bg-save').disabled=!bg;if(bg)el('bg-status').textContent=bg.status|| (bg.trayAvailable?'Значок Windows доступен.':'Значок Windows пока недоступен.');}
+async function loadBackground(){try{bg=await window.go?.main?.Desktop?.GetBackgroundSettings();}catch{bg=undefined;}renderBackground();}
+el('bg-save').onclick=async()=>{if(!bg||workActive())return;const p={...bg};for(const k of bgKeys)p[k]=el<HTMLInputElement>('bg-'+k).checked;try{bg=await window.go!.main!.Desktop!.SaveBackgroundSettings(p);renderBackground();el('bg-status').textContent='Настройки сохранены. '+(bg.status||'');}catch{await loadBackground();el('bg-status').textContent='Не удалось сохранить все настройки. Показано фактическое состояние.';}};
+el('check-integrity').onclick=async()=>{if(workActive()||!bridge())return;busy=true;setControls();const b=el<HTMLButtonElement>('check-integrity');b.disabled=true;el('integrity-status').textContent='Проверяем SQLite…';try{await bridge()!.CheckIntegrity();el('integrity-status').textContent='Целостность SQLite и связей подтверждена.';}catch{el('integrity-status').textContent='Проверка не пройдена или прервана. Не сбрасывайте базу; сохраните существующие копии.';}finally{busy=false;b.disabled=false;setControls();}};
+initMeters(bridge,workActive);
 initAnalytics(bridge,f=>window.go!.main!.Desktop!.ExportAnalytics(f));
 initNotifications(bridge,report);
 void start();

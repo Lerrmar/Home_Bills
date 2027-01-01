@@ -1,11 +1,21 @@
 import type {PDFDocumentLoadingTask} from 'pdfjs-dist';
 let library:typeof import('pdfjs-dist')|undefined;
 export type QRInput={page:number;text:string};
-export type Extraction={text:string;status:'scanned'|'partial'|'error';codes:QRInput[]};
+export type Extraction={text:string;meterText:string;status:'scanned'|'partial'|'error';codes:QRInput[]};
+// Sort once rather than searching every accumulated row for every text item.
+async function pageText(page:import('pdfjs-dist').PDFPageProxy):Promise<string>{
+ const content=await page.getTextContent();
+ if(content.items.length>30000)return '';
+ const items=content.items.flatMap(a=>('str' in a&&a.str.trim()&&Number.isFinite(a.transform[4])&&Number.isFinite(a.transform[5]))?[{x:a.transform[4],y:a.transform[5],s:a.str}]:[]);
+ items.sort((a,b)=>b.y-a.y||a.x-b.x);
+ const rows:{y:number;items:typeof items}[]=[];
+ for(const a of items){let r=rows[rows.length-1];if(!r||Math.abs(r.y-a.y)>2){r={y:a.y,items:[]};rows.push(r);}r.items.push(a);}
+ return rows.map(r=>r.items.sort((a,b)=>a.x-b.x).map(a=>a.s).join(' ')).join('\n').slice(0,200000);
+}
 // The text summary is on page one. Scan up to three pages for all QR codes.
 // Only an in-memory PNG crosses the local Wails bridge; no URLs are followed.
 export async function extractPDF(raw:string,decode:(png:string)=>Promise<string[]>):Promise<Extraction>{
- const out:Extraction={text:'',status:'error',codes:[]};
+ const out:Extraction={text:'',meterText:'',status:'error',codes:[]};
  const path='./pdfjs/pdf.min.mjs';
  library??=await import(path) as typeof import('pdfjs-dist');
  library.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location.href).href;
@@ -21,15 +31,10 @@ export async function extractPDF(raw:string,decode:(png:string)=>Promise<string[
    for(let p=1;p<=Math.min(3,doc.numPages)&&!expired;p++){
     try{
      const page=await doc.getPage(p);
-     if(p===1)try{
-      const content=await page.getTextContent(),rows:{y:number;items:{x:number;s:string}[]}[]=[];
-      if(content.items.length<=30000){
-       for(const a of content.items){if(!('str' in a)||!a.str.trim())continue;const [,,,,x,y]=a.transform;
-        let r=rows.find(r=>Math.abs(r.y-y)<=2);if(!r){r={y,items:[]};rows.push(r);}
-        r.items.push({x,s:a.str});
-       }
-       out.text=rows.sort((a,b)=>b.y-a.y).map(r=>r.items.sort((a,b)=>a.x-b.x).map(a=>a.s).join(' ')).join('\n').slice(0,200000);
-      }
+     try{
+      const text=await pageText(page);
+      if(p===1)out.text=text;out.meterText+=(out.meterText?"\n":"")+text;
+
      }catch{/* QR can still be read from a page without text */}
      if(expired)break;
      const base=page.getViewport({scale:1});
@@ -59,4 +64,22 @@ export async function extractPDF(raw:string,decode:(png:string)=>Promise<string[
  }catch{out.status=out.codes.length||out.text?'partial':'error';}
  finally{expired=true;if(timer!==undefined)clearTimeout(timer);await task.destroy().catch(()=>{});canvas.width=0;canvas.height=0;}
  return out;
+}
+
+export async function extractMeterText(raw:string):Promise<string>{
+ const path='./pdfjs/pdf.min.mjs';
+ library??=await import(path) as typeof import('pdfjs-dist');
+ library.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location.href).href;
+ const binary=atob(raw),bytes=new Uint8Array(binary.length);
+ for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+ const task=library.getDocument({data:bytes,cMapUrl:new URL('./pdfjs/cmaps/',location.href).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location.href).href,isEvalSupported:false,enableXfa:false,stopAtErrors:true,maxImageSize:12000000});
+ task.onPassword=()=>void task.destroy().catch(()=>{});
+ let timer=0,stopped=false;
+ try{
+  return await Promise.race([(async()=>{
+   const doc=await task.promise;const pages:string[]=[];
+   for(let i=1;i<=Math.min(3,doc.numPages)&&!stopped;i++){const p=await doc.getPage(i);pages.push(await pageText(p));p.cleanup();}
+   return pages.join('\n');
+  })(),new Promise<string>((_,reject)=>{timer=window.setTimeout(()=>{stopped=true;reject(new Error('timeout'))},30000)})]);
+ }finally{stopped=true;clearTimeout(timer);await task.destroy().catch(()=>{});}
 }

@@ -16,11 +16,12 @@ import (
 )
 
 type Desktop struct {
-	ctx context.Context
-	svc *app.Service
+	ctx        context.Context
+	svc        *app.Service
+	background backgroundState
 }
 
-func (d *Desktop) startup(ctx context.Context) { d.ctx = ctx }
+func (d *Desktop) startup(ctx context.Context) { d.ctx = ctx; d.startBackground(ctx) }
 
 var pdfFilters = []runtime.FileFilter{{DisplayName: "PDF-квитанции (*.pdf)", Pattern: "*.pdf"}}
 

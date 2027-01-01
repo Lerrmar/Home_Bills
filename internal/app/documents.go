@@ -171,6 +171,13 @@ func (s *Service) recognizeQR(id int64, text, status string, codes []domain.QRIn
 	if err := route(ctx, id, r, q, address); err != nil {
 		return errors.New("Не удалось сохранить результаты распознавания")
 	}
+	if text != "" {
+		if r, ok := s.repo.(meterRepo); ok {
+			if e := r.SaveMeters(ctx, id, recognition.ParseMeters(text)); e != nil {
+				return errors.New("Квитанция распознана, но не удалось сохранить показания")
+			}
+		}
+	}
 	return nil
 }
 
@@ -182,6 +189,18 @@ func (s *Service) PaymentQRImage(id int64) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if repo, ok := s.repo.(interface {
+		PaymentCandidate(context.Context, int64) (domain.Document, string, string, error)
+	}); ok {
+		d, number, code, e := repo.PaymentCandidate(ctx, id)
+		if e != nil {
+			return "", errors.New("Архив недоступен")
+		}
+		if d.ID == 0 {
+			return "", nil
+		}
+		return renderPaymentQR(d, number, code)
+	}
 	docs, e := s.repo.Documents(ctx)
 	if e != nil {
 		return "", errors.New("Архив недоступен")
@@ -238,6 +257,12 @@ func (s *Service) PaymentQRImage(id int64) (string, error) {
 			return "", nil
 		}
 	}
+	return renderPaymentQR(d, a.Number, code)
+}
+func renderPaymentQR(d domain.Document, number, code string) (string, error) {
+	if d.Amount == nil || *d.Amount <= 0 || d.QR.Status != "found" || len(d.QR.Warnings) > 0 {
+		return "", nil
+	}
 	var q domain.PaymentQR
 	count := 0
 	for _, x := range d.QR.Codes {
@@ -246,7 +271,7 @@ func (s *Service) PaymentQRImage(id int64) (string, error) {
 			count++
 		}
 	}
-	if count != 1 || q.Raw == "" || len(q.Issues) > 0 || q.Provider != code || q.Account != a.Number || q.Period != d.Period || q.Amount == nil || *q.Amount != *d.Amount || q.Fields["personalacc"] == "" || q.Fields["bic"] == "" || q.Fields["payeeinn"] == "" {
+	if count != 1 || q.Raw == "" || len(q.Issues) > 0 || q.Provider != code || q.Account != number || q.Period != d.Period || q.Amount == nil || *q.Amount != *d.Amount || q.Fields["personalacc"] == "" || q.Fields["bic"] == "" || q.Fields["payeeinn"] == "" {
 		return "", nil
 	}
 	result, e := paymentqr.Render(q.Raw)

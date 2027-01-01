@@ -87,3 +87,32 @@ func TestInvalidPath(t *testing.T) {
 		t.Fatal("accepted file as directory")
 	}
 }
+
+func TestRejectLinkedDatabase(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "untouched")
+	if e := os.WriteFile(outside, []byte("untouched"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(outside, filepath.Join(dir, "homebills.sqlite3")); e != nil {
+		t.Skip("symlink not available")
+	}
+	if s, e := Open(dir); e == nil {
+		s.Close()
+		t.Fatal("opened linked database")
+	}
+	b, e := os.ReadFile(outside)
+	if e != nil || string(b) != "untouched" {
+		t.Fatal(e)
+	}
+}
+func TestIntegrityCheck(t *testing.T) {
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if e = s.CheckIntegrity(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+}

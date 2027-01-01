@@ -16,6 +16,7 @@ import (
 
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
+	"github.com/Lerrmar/Home_Bills/internal/recognition"
 )
 
 const BackupExtension = ".homebills"
@@ -79,8 +80,12 @@ type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func schema(ctx context.Context, c queryer, name string) (string, error) {
-	rows, e := c.QueryContext(ctx, "SELECT type,name,tbl_name,coalesce(sql,'') FROM "+name+".sqlite_master ORDER BY type,name")
+func schema(ctx context.Context, c queryer, name string, omitMeters bool) (string, error) {
+	filter := ""
+	if omitMeters {
+		filter = " WHERE tbl_name<>'meter_documents'"
+	}
+	rows, e := c.QueryContext(ctx, "SELECT type,name,tbl_name,coalesce(sql,'') FROM "+name+".sqlite_master"+filter+" ORDER BY type,name")
 	if e != nil {
 		return "", e
 	}
@@ -108,14 +113,14 @@ func noRows(ctx context.Context, c queryer, q string) error {
 }
 func validateBackup(ctx context.Context, c *sql.Conn) error {
 	var version int
-	if e := c.QueryRowContext(ctx, "PRAGMA restore.user_version").Scan(&version); e != nil || version != SchemaVersion {
+	if e := c.QueryRowContext(ctx, "PRAGMA restore.user_version").Scan(&version); e != nil || version != SchemaVersion && version != 9 {
 		return errors.New("Неподдерживаемая версия резервной копии")
 	}
-	actual, e := schema(ctx, c, "restore")
+	actual, e := schema(ctx, c, "restore", false)
 	if e != nil {
 		return e
 	}
-	expected, e := schema(ctx, c, "main")
+	expected, e := schema(ctx, c, "main", version == 9)
 	if e != nil || actual != expected {
 		return errors.New("Неизвестная структура резервной копии")
 	}
@@ -176,6 +181,32 @@ func validateBackup(ctx context.Context, c *sql.Conn) error {
 		return nil
 	}); e != nil {
 		return e
+	}
+	if version == SchemaVersion {
+		if e = readRowsConn(ctx, c, "SELECT readings FROM restore.meter_documents", func(r *sql.Rows) error {
+			var raw string
+			var values []recognition.MeterReading
+			if e := r.Scan(&raw); e != nil {
+				return e
+			}
+			if len(raw) > 65536 {
+				return errors.New("Слишком много показаний")
+			}
+			if e := json.Unmarshal([]byte(raw), &values); e != nil {
+				return e
+			}
+			if len(values) > 100 {
+				return errors.New("Слишком много показаний")
+			}
+			for _, v := range values {
+				if v.Meter == "" || v.Resource == "" {
+					return errors.New("Некорректные показания")
+				}
+			}
+			return nil
+		}); e != nil {
+			return e
+		}
 	}
 	// Verify each original/receipt using bounded one-row reads, no PDF parsing or execution.
 	for _, q := range []string{"SELECT d.sha256,d.size,b.content FROM restore.documents d JOIN restore.document_blobs b ON d.id=b.document_id", "SELECT sha256,size,content FROM restore.payment_receipts"} {
@@ -245,7 +276,7 @@ func (s *Store) Restore(ctx context.Context, path string) (string, error) {
 	defer tx.Rollback()
 	for _, q := range []string{
 		"PRAGMA defer_foreign_keys=ON",
-		"DELETE FROM notifications", "DELETE FROM reminder_rules", "DELETE FROM folder_seen", "DELETE FROM payment_receipts", "DELETE FROM payments", "DELETE FROM document_blobs", "DELETE FROM documents", "DELETE FROM accounts", "DELETE FROM property_aliases", "UPDATE properties SET merged_into=NULL", "DELETE FROM properties", "DELETE FROM providers", "DELETE FROM folder_watch", "DELETE FROM preferences",
+		"DELETE FROM meter_documents", "DELETE FROM notifications", "DELETE FROM reminder_rules", "DELETE FROM folder_seen", "DELETE FROM payment_receipts", "DELETE FROM payments", "DELETE FROM document_blobs", "DELETE FROM documents", "DELETE FROM accounts", "DELETE FROM property_aliases", "UPDATE properties SET merged_into=NULL", "DELETE FROM properties", "DELETE FROM providers", "DELETE FROM folder_watch", "DELETE FROM preferences",
 	} {
 		if _, e = tx.ExecContext(ctx, q); e != nil {
 			return safety, e
@@ -253,6 +284,15 @@ func (s *Store) Restore(ctx context.Context, path string) (string, error) {
 	}
 	for _, table := range []string{"preferences", "properties", "providers", "accounts", "property_aliases", "documents", "document_blobs", "payments", "payment_receipts", "folder_seen", "folder_watch", "reminder_rules"} {
 		if _, e = tx.ExecContext(ctx, "INSERT INTO main."+table+" SELECT * FROM restore."+table); e != nil {
+			return safety, e
+		}
+	}
+	var sourceVersion int
+	if e = tx.QueryRowContext(ctx, "PRAGMA restore.user_version").Scan(&sourceVersion); e != nil {
+		return safety, e
+	}
+	if sourceVersion == SchemaVersion {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO main.meter_documents SELECT * FROM restore.meter_documents"); e != nil {
 			return safety, e
 		}
 	}

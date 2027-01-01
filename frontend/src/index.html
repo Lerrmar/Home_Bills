@@ -15,11 +15,12 @@
         <button class="nav" data-page="documents">Квитанции</button>
         <button class="nav" data-page="payments">Платежи</button>
         <button class="nav" data-page="analytics">Статистика</button>
+        <button class="nav" data-page="meters">Счётчики</button>
         <button class="nav" data-page="catalog">Объекты и счета</button>
         <button class="nav" data-page="notifications">Уведомления <span id="notice-badge" class="notice-badge" hidden></span></button>
         <button class="nav" data-page="settings">Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.3.1</span></small></div>
+      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.8.0</span></small></div>
     </aside>
     <main>
       <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Данные хранятся локально</div></header>
@@ -177,6 +178,11 @@
         <section class="panel"><div class="panel-head"><h2>Необычный рост начислений</h2></div><p class="stats-explain muted">Рост от 30% и 300 ₽ к медиане 3–6 предыдущих непрерывных известных месяцев. Это повод проверить PDF, а не утверждение об ошибке.</p><div id="stats-anomalies" class="catalog-list"></div></section>
         <section class="panel"><div class="panel-head"><h2>Детализация по лицевым счетам</h2></div><div id="stats-detail" class="stats-table-wrap"></div><button id="stats-more" class="secondary stats-more" hidden>Показать ещё</button></section>
       </section>
+      <section id="meters" class="page" hidden aria-labelledby="page-title">
+        <section class="panel"><div class="panel-head"><div><h2>Показания из PDF</h2><p id="meter-summary" class="muted"></p></div><button id="meter-scan" class="action">Проверить архив</button></div><p class="stats-explain muted">Только явно указанные индивидуальные показания. Предыдущие значения не заменяют текущие; расход берётся из PDF. Общедомовые приборы исключены.</p><p id="meter-status" class="stats-explain" role="status"></p></section>
+        <section class="panel"><div class="panel-head"><h2>Расход по месяцам</h2><select id="meter-select" aria-label="Прибор"></select></div><div id="meter-bars" class="meter-bars"></div></section>
+        <section class="panel"><div class="panel-head"><h2>История показаний</h2></div><div id="meter-table" class="stats-table-wrap"></div></section>
+      </section>
       <section id="settings" class="page" hidden aria-labelledby="page-title">
         <section class="panel settings-panel"><h2>Папка квитанций</h2><p>Home Bills проверяет выбранную папку при запуске и с выбранным интервалом во время работы. Исходные файлы остаются на месте.</p><div id="watch-path" class="row-detail muted">Папка не выбрана</div><div class="row-actions"><button class="action" id="watch-choose" disabled>Выбрать папку</button><button class="secondary" id="watch-scan" disabled>Проверить сейчас</button></div><label class="field"><span><input type="checkbox" id="watch-enabled" disabled> Автоматически импортировать PDF</span></label><label class="field">Интервал проверки<select id="watch-interval" disabled><option value="30">30 секунд</option><option value="60" selected>1 минута</option><option value="300">5 минут</option><option value="900">15 минут</option></select></label><p id="watch-status" role="status" aria-live="polite">Ожидание запуска</p></section>
         <section class="panel settings-panel"><h2>Оформление</h2><p>Выбор сохраняется на этом компьютере.</p><fieldset id="theme-group" disabled><legend>Цветовая тема</legend><div class="themes"><label><input type="radio" name="theme" value="system" checked><span>Системная</span></label><label><input type="radio" name="theme" value="light"><span>Светлая</span></label><label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label></div></fieldset></section>
@@ -184,6 +190,15 @@
         <section class="panel settings-panel"><h2>Хранилище</h2><dl><div><dt>Тип базы</dt><dd>SQLite</dd></div><div><dt>Версия схемы</dt><dd id="schema">—</dd></div><div><dt>Расположение (Windows)</dt><dd>%LOCALAPPDATA%\HomeBills</dd></div><div><dt>Облачная синхронизация</dt><dd>Не используется</dd></div></dl></section>
         <section class="panel settings-panel"><h2>Старые браузерные профили</h2><p>Личные кабинеты больше не открываются из Home Bills. По желанию удалите только четыре старых изолированных профиля Home Bills. Обычные профили Edge, база и PDF не затрагиваются. Закройте Edge и его фоновые процессы.</p><button class="secondary" id="legacy-clean">Удалить старые профили</button></section>
         <dialog id="legacy-dialog" aria-labelledby="legacy-title"><form id="legacy-form"><h2 id="legacy-title">Удалить старые изолированные профили?</h2><p>Локальные данные входа и кэш в этих профилях будут удалены необратимо. Введите <strong>УДАЛИТЬ ПРОФИЛИ</strong>.</p><label class="field">Подтверждение<input id="legacy-text" autocomplete="off" required></label><div class="dialog-actions"><button type="button" class="secondary" id="legacy-cancel">Отмена</button><button type="submit" class="danger-button" id="legacy-submit" disabled>Удалить</button></div></form></dialog>
+        <section class="panel settings-panel"><h2>Целостность хранилища</h2><p class="muted">Локальная проверка SQLite и ссылок, без изменения записей. База и резервные копии не зашифрованы.</p><button id="check-integrity" class="secondary">Проверить базу</button><p id="integrity-status" role="status"></p></section>
+        <section class="panel settings-panel"><h2>Фоновая работа Windows</h2>
+          <div class="field"><label><input id="bg-tray" type="checkbox"> При закрытии оставлять в трее</label></div>
+          <div class="field"><label><input id="bg-autostart" type="checkbox"> Запускать при входе в Windows</label></div>
+          <div class="field"><label><input id="bg-notifications" type="checkbox"> Системные уведомления без персональных данных</label></div>
+          <div class="field"><label><input id="bg-backup" type="checkbox"> Ежедневная локальная резервная копия</label></div>
+          <p class="muted">Копии в LocalAppData/HomeBills/Backups. Не более 30 автоматических копий; старые файлы не удаляются. Фоновая работа только при запущенном приложении. Выход — через меню значка в трее.</p><p id="bg-status" role="status" class="muted"></p>
+          <button id="bg-save" class="secondary">Сохранить настройки Windows</button>
+        </section>
         <section class="panel settings-panel"><h2>Резервная копия и восстановление</h2><p>Копия включает SQLite, оригиналы PDF, чеки, платежи, настройки и уведомления. Храните файл в безопасном месте: он не зашифрован. Восстановление заменяет данные, предварительно сохраняя страховочную копию текущей базы.</p><div class="row-actions"><button class="action" id="backup-save">Создать копию</button><button class="secondary" id="backup-restore">Восстановить из копии</button></div><p id="backup-status" role="status"></p></section>
         <dialog id="backup-dialog" aria-labelledby="backup-title"><form id="backup-form"><h2 id="backup-title">Восстановить базу?</h2><p>Текущие данные будут заменены содержимым выбранной копии. Программа сначала сохранит страховочную копию в папке HomeBills. Автоимпорт будет выключен до ручного включения. Введите <strong>ВОССТАНОВИТЬ</strong>.</p><label class="field">Подтверждение<input id="backup-confirm" autocomplete="off" required></label><div class="dialog-actions"><button type="button" class="secondary" id="backup-cancel">Отмена</button><button type="submit" class="danger-button" id="backup-submit" disabled>Выбрать копию и восстановить</button></div></form></dialog>
         <section class="panel settings-panel reset-panel"><h2>Сброс локальной базы</h2><p>Удаляет все квитанции, объекты, счета, платежи, чеки и настройки Home Bills. В базе после сброса останутся только четыре встроенных поставщика. Исходные PDF вне программы не изменятся. Автоимпорт будет выключен. Старые браузерные профили не затрагиваются.</p><button class="danger-button" id="reset-database" disabled>Удалить всю базу данных</button></section>
