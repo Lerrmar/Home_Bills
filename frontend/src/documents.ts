@@ -1,5 +1,5 @@
 import {kittenState,completedImport,type KitMood} from './appearance.js';
-import {archiveFilter,archiveStatus,coverage,normalize,validPeriod,type ArchiveEntry} from './archive-model.js';
+import {archiveFilter,coverage,normalize,validPeriod,type ArchiveEntry} from './archive-model.js';
 import {readUI,writeUI,restoreFields,saveFields,resetUI} from './ui-state.js';
 import type {NoticeTarget} from './notifications.js';
 import {extractPDF,type QRInput} from './extract.js';
@@ -15,7 +15,6 @@ type Receipt={name:string;mime:string;data:string};
 export type WatchSettings={folder:string;enabled:boolean;intervalSeconds:number};
 export type Report={items:{name:string;status:string;message:string;documentId:number}[];added:number;duplicates:number;failed:number;truncated:boolean};
 export type DocumentService={
- GetDocuments():Promise<DocumentRow[]>;
  FinishWatchNames():Promise<string>;
  GetBillingSnapshot():Promise<{documents:DocumentRow[];catalog:Catalog;payments:Payment[]}>;
  GetDocumentQR(id:number):Promise<QRAnalysis>;
@@ -30,15 +29,13 @@ export type DocumentService={
  LinkDocument(link:{id:number;propertyId:number|null;accountId:number|null;period:string;amount:number|null;accrued:number|null;confirmed:boolean;preferred:boolean}):Promise<void>;
  DecodeQRImage(png:string):Promise<string[]>;
  RecognizeMeters(id:number,text:string):Promise<void>;
- RecognizeDocumentQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
- RetryDraftQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
  SetDocumentActive(id:number,active:boolean):Promise<void>;
 };
 export type BackgroundSettings={tray:boolean;autostart:boolean;notifications:boolean;backup:boolean;status:string;trayAvailable:boolean};
 export type TransferPreview={schema:number;properties:number;accounts:number;documents:number;payments:number;receipts:number;meters:number};
 export type UpdateProgress={stage:string;message:string;path:string;backup:string;done:number;total:number;speed:number;running:boolean;ready:boolean};
 export type UpdateOffer={size:number;version:string;available:boolean;downloadable:boolean;message:string};
-export type DesktopService={PreviewTransfer():Promise<TransferPreview|null>;RestoreTransfer(confirmation:string):Promise<string>;CheckUpdate():Promise<UpdateOffer>;DownloadUpdate(folder:string):Promise<string>;UpdateFolder(initial:string):Promise<string>;ChooseUpdateFolder(initial:string):Promise<string>;GetUpdateProgress():Promise<UpdateProgress>;CancelUpdate():Promise<void>;OpenUpdateFolder():Promise<void>;InstallUpdate():Promise<void>;GetBackgroundSettings():Promise<BackgroundSettings>;SaveBackgroundSettings(p:BackgroundSettings):Promise<BackgroundSettings>;ExportAnalytics(f:import("./analytics.js").Filter):Promise<boolean>;SaveBackup():Promise<boolean>;RestoreBackup(confirmation:string):Promise<string>;CleanLegacyProfiles(confirmation:string):Promise<number>;OpenWatchFolder():Promise<void>;ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
+export type DesktopService={PreviewTransfer():Promise<TransferPreview|null>;RestoreTransfer(confirmation:string):Promise<string>;CheckUpdate():Promise<UpdateOffer>;DownloadUpdate(folder:string):Promise<string>;UpdateFolder(initial:string):Promise<string>;ChooseUpdateFolder(initial:string):Promise<string>;GetUpdateProgress():Promise<UpdateProgress>;CancelUpdate():Promise<void>;OpenUpdateFolder():Promise<void>;InstallUpdate():Promise<void>;GetBackgroundSettings():Promise<BackgroundSettings>;SaveBackgroundSettings(p:BackgroundSettings):Promise<BackgroundSettings>;ExportAnalytics(f:import("./analytics.js").Filter):Promise<boolean>;SaveBackup():Promise<boolean>;RestoreBackup(confirmation:string):Promise<string>;OpenWatchFolder():Promise<void>;ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;};
 const message=(err:unknown)=>typeof err==='string'?err:err instanceof Error?err.message:'Операция не выполнена';

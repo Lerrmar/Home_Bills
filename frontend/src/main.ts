@@ -177,19 +177,6 @@ async function start() {
  try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); switchPage(readUI('page')||'overview'); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!busy&&!resetting&&!document.querySelector("dialog[open]"))importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);window.runtime?.EventsOn?.("homebills:background-tick",()=>{if(nextWatchDue&&Date.now()>=nextWatchDue&&!workActive())scheduleWatch(0);});void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
-const legacyDialog=el<HTMLDialogElement>('legacy-dialog'),legacyText=el<HTMLInputElement>('legacy-text'),legacySubmit=el<HTMLButtonElement>('legacy-submit');
-let cleaning=false;
-el('legacy-clean').onclick=()=>{if(workActive())return;legacyText.value='';legacySubmit.disabled=true;legacyDialog.showModal();};
-legacyText.oninput=()=>{legacySubmit.disabled=cleaning||legacyText.value!=='УДАЛИТЬ ПРОФИЛИ';};
-el('legacy-cancel').onclick=()=>{if(!cleaning)legacyDialog.close();};
-legacyDialog.addEventListener('cancel',e=>{if(cleaning)e.preventDefault();});
-el<HTMLFormElement>('legacy-form').onsubmit=async e=>{
- e.preventDefault();if(cleaning||workActive()||legacyText.value!=='УДАЛИТЬ ПРОФИЛИ')return;
- cleaning=true;busy=true;legacySubmit.disabled=true;legacyText.disabled=true;el<HTMLButtonElement>('legacy-cancel').disabled=true;
- try{const count=await window.go!.main!.Desktop!.CleanLegacyProfiles(legacyText.value);legacyDialog.close();report(count?'Удалено старых профилей: '+count:'Старых профилей нет.','success');}
- catch(err){legacyDialog.close();report(typeof err==='string'?err:'Не удалось очистить старые профили.','error');}
- finally{cleaning=false;busy=false;legacyText.disabled=false;el<HTMLButtonElement>('legacy-cancel').disabled=false;}
-};
 const backupDialog=el<HTMLDialogElement>('backup-dialog'),backupConfirm=el<HTMLInputElement>('backup-confirm'),backupSubmit=el<HTMLButtonElement>('backup-submit');
 let backing=false;
 function backupStatus(s:string){el('backup-status').textContent=s;}

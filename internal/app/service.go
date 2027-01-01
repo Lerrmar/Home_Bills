@@ -38,8 +38,6 @@ type repository interface {
 	DocumentBytes(context.Context, int64) ([]byte, error)
 	LinkDocument(context.Context, domain.DocumentLink) error
 	SetDocumentActive(context.Context, int64, bool) error
-	SaveRecognition(context.Context, int64, domain.Recognition) error
-	SaveRecognitionQR(context.Context, int64, domain.Recognition, domain.QRAnalysis) error
 	RecognizeAndRoute(context.Context, int64, domain.Recognition, domain.QRAnalysis, string) error
 	MergeProperties(context.Context, int64, int64) error
 	Payments(context.Context) ([]domain.Payment, error)

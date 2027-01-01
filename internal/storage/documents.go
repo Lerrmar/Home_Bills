@@ -77,10 +77,6 @@ func (s *Store) Documents(ctx context.Context) ([]domain.Document, error) {
 	return readDocuments(ctx, s.db, false)
 }
 
-// DocumentSummaries excludes raw QR payloads and bank fields from the list.
-func (s *Store) DocumentSummaries(ctx context.Context) ([]domain.Document, error) {
-	return readDocuments(ctx, s.db, true)
-}
 func readDocuments(ctx context.Context, q queryer, compact bool) ([]domain.Document, error) {
 	out := []domain.Document{}
 	rows, err := q.QueryContext(ctx, `SELECT d.id,d.sha256,d.original_name,d.size,d.imported_at,d.source,coalesce(a.property_id,d.property_id),d.account_id,d.period,d.active,d.recognition_status,d.detected_provider,d.detected_account,d.detected_period,d.detected_amount,d.detected_accrued,d.amount,d.accrued,d.confirmed,d.preferred,d.qr_json,d.confirmation_source,d.auto_status,d.detected_address FROM documents d LEFT JOIN accounts a ON a.id=d.account_id ORDER BY d.id DESC`)
