@@ -373,3 +373,16 @@ dialog{overflow-wrap:anywhere;scroll-padding:8px}
 
 #archive-heading,#archive-target{scroll-margin-top:100px}
 @media(max-width:900px){#archive-heading,#archive-target{scroll-margin-top:150px}}
+
+/* Optional first-run guide and per-page help, using the existing paper palette. */
+.context-help { margin: 0 0 14px; padding: 8px 12px; }
+.context-help summary { cursor: pointer; font-weight: 600; width: fit-content; }
+.context-help p { margin: 8px 0 0; max-width: 90ch; line-height: 1.5; }
+.welcome-panel { padding: 18px; margin-bottom: 16px; }
+.welcome-intro { display: flex; align-items: flex-start; gap: 14px; }
+.welcome-intro img { flex: 0 0 auto; object-fit: contain; }
+.welcome-intro h2 { margin: 0 0 6px; }
+.welcome-intro p { margin: 0; line-height: 1.5; }
+.welcome-panel .welcome-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; max-width: none; gap: 8px; margin: 12px 0; }
+.welcome-panel > p { margin: 0; }
+@media (max-width: 520px) { .welcome-intro img { width: 48px; height: 48px; } .welcome-panel { padding: 12px; } }

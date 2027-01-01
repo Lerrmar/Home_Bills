@@ -68,6 +68,18 @@
   "docs/audit/visual-evidence/overview-style.jpg": [
     "955ed9138d3d89f90e214e76b57a8bd9e009ff08c88b6a210ea7fdb2377d036c"
   ],
+  "docs/guide/first-run.jpg": [
+    "861ed0a757cd021e4f991112052c64c76c9b58dd96b2dc1a9eb37f8119717eaa"
+  ],
+  "docs/guide/overview-dark.jpg": [
+    "3b610970258f442c773c291d35aa8c5fc969db44e1df0206d756eb12a0f21a41"
+  ],
+  "docs/guide/overview-light.jpg": [
+    "7756cdc46ec1da1985540e280c25334faa78cfa5bd0674f24c6efafda36a30c8"
+  ],
+  "docs/guide/review.jpg": [
+    "e19a9073daf947bbdc22b249c050b676b2a4b14c6993cbaf540b5d8fbef4ade3"
+  ],
   "frontend/src/kvitan.webp": [
     "6e19c2d9d61036b7d3f0a35e64af52da231daef9e8b6050044b15500b3dabd58"
   ],

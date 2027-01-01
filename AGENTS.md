@@ -17,6 +17,8 @@
 
 ## Проверки
 
+- При изменении UI проверьте сценарий пустой базы, импорт первого PDF, справку, повторный запуск с историей. [Руководство пользователя](docs/guide/README.md) и [CONTRIBUTING](CONTRIBUTING.md) обновляйте вместе с изменёнными действиями.
+
 - `go test ./...`, `go vet ./...`, `go test -race ./...` (где поддерживается).
 - `cd frontend; npm ci; npm test; npm run typecheck`.
 - Python: `python -m unittest discover -s scripts -p 'test_*.py'` и аналогично для `packaging`.

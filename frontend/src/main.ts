@@ -1,9 +1,10 @@
+import {initHelp,showPageHelp,updateWelcome} from './help.js';
 import {readMotion,saveMotion} from './appearance.js';
 import {readUI,writeUI} from './ui-state.js';
 import {initMeters,refreshMeters,metersBusy,type MeterService} from "./meters.js";
 import {initAnalytics,refreshAnalytics,analyticsBusy,type AnalyticsService} from "./analytics.js";
 import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService,type NoticeTarget} from "./notifications.js";
-import {initDocuments,refreshDocuments,showDocumentPage,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,setNoticeTarget,clearOverviewTarget,type WatchSettings,type Report,type DocumentService,type DesktopService,type BackgroundSettings} from "./documents.js";
+import {initDocuments,welcomeState,refreshDocuments,showDocumentPage,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,setNoticeTarget,clearOverviewTarget,type WatchSettings,type Report,type DocumentService,type DesktopService,type BackgroundSettings} from "./documents.js";
 import {initCatalog, refreshCatalog, catalogBusy} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
@@ -53,6 +54,7 @@ function switchPage(page: string) {
  const changed=activePage!==page;activePage=page;navigationEpoch++;writeUI('page',page);
  for (const id of ['overview','settings','catalog','documents','payments','notifications','analytics','meters']) el(id).hidden = id !== page;
  el('month-tools').hidden=page!=='overview';
+ showPageHelp(page);
  if(page==='settings')void loadBackground();
  if(page==='meters')void refreshMeters();
  if(page==='analytics')void refreshAnalytics();
@@ -97,6 +99,10 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) butto
 el('import-watch-settings').addEventListener('click',()=>switchPage('settings'));
 const overviewImport=(folder=false)=>{if(!workActive()){switchPage('documents');el(folder?'import-folder':'import-files').click()}};
 el('overview-import').onclick=()=>overviewImport();
+initHelp(switchPage,()=>{if(state&&!workActive())return true;report('Дождитесь завершения текущей операции и повторите действие.');return false;});
+const refreshWelcome=()=>{const {loaded,hasHistory}=welcomeState();updateWelcome(loaded,hasHistory);};
+document.addEventListener('bills-changed',refreshWelcome);
+showPageHelp('overview');
 document.addEventListener('overview-import',e=>overviewImport((e as CustomEvent<boolean>).detail));
 document.addEventListener('overview-review',()=>{switchPage('documents');el('archive-heading').scrollIntoView({block:'start'});el('archive-heading').focus({preventScroll:true});});
 for(const button of document.querySelectorAll<HTMLButtonElement>('[data-settings-target]'))button.onclick=()=>{
