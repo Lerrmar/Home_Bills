@@ -50,3 +50,6 @@ HomeBills-research*.json
 *.homebills
 *.xlsx
 *.homebills-*
+build/release/
+build/release-stage/
+*.part

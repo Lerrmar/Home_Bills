@@ -1,0 +1,94 @@
+package update
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (t transport) RoundTrip(r *http.Request) (*http.Response, error) { return t(r) }
+func response(code int, body string) *http.Response {
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+}
+func fixture(tag, name, target, digest, state string, size int, draft, pre bool) string {
+	return fmt.Sprintf(`{"tag_name":%q,"draft":%v,"prerelease":%v,"assets":[{"name":%q,"browser_download_url":%q,"digest":%q,"size":%d,"state":%q}]}`, tag, draft, pre, name, target, digest, size, state)
+}
+func TestReleaseChecks(t *testing.T) {
+	data := "synthetic installer bytes"
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data)))
+	name := "HomeBills-0.9.14-setup-win64.exe"
+	target := releaseBase + "v0.9.14/" + name
+	cases := []struct {
+		name, tag, asset, url, digest, state string
+		size                                 int
+		draft, pre, available, download, err bool
+	}{
+		{"valid", "v0.9.14", name, target, digest, "uploaded", len(data), false, false, true, true, false},
+		{"older", "v0.9.9", name, target, digest, "uploaded", len(data), false, false, false, false, false},
+		{"equal", "0.9.13", name, target, digest, "uploaded", len(data), false, false, false, false, false},
+		{"no digest", "v0.9.14", name, target, "", "uploaded", len(data), false, false, true, false, false},
+		{"other host", "v0.9.14", name, "https://example.invalid/a", digest, "uploaded", len(data), false, false, true, false, false},
+		{"wrong size", "v0.9.14", name, target, digest, "uploaded", maxAsset + 1, false, false, true, false, false},
+		{"prerelease", "v0.9.14", name, target, digest, "uploaded", len(data), false, true, false, false, true},
+		{"draft", "v0.9.14", name, target, digest, "uploaded", len(data), true, false, false, false, true},
+		{"bad tag", "v0.9.14-rc1", name, target, digest, "uploaded", len(data), false, false, false, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != endpoint || r.Header.Get("Authorization") != "" {
+					t.Fatal("unexpected request")
+				}
+				return response(200, fixture(c.tag, c.asset, c.url, c.digest, c.state, c.size, c.draft, c.pre)), nil
+			})}
+			o, e := Check(context.Background(), client, "0.9.13")
+			if (e != nil) != c.err || o.Available != c.available || o.Downloadable != c.download {
+				t.Fatal(o, e)
+			}
+		})
+	}
+	for _, code := range []int{404, 403, 500} {
+		client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) { return response(code, ""), nil })}
+		if _, e := Check(context.Background(), client, "0.9.13"); e == nil {
+			t.Fatal(code)
+		}
+	}
+}
+func TestDownloadIntegrity(t *testing.T) {
+	data := "synthetic executable"
+	a := asset{Name: "HomeBills-0.9.14-setup-win64.exe", URL: releaseBase + "v0.9.14/HomeBills-0.9.14-setup-win64.exe", Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data))), Size: int64(len(data))}
+	o := Offer{Downloadable: true, asset: a}
+	for _, candidate := range []string{data, "corruption content!", data + "x", "short"} {
+		client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) { return response(200, candidate), nil })}
+		var b bytes.Buffer
+		e := Download(context.Background(), client, o, &b)
+		if (e == nil) != (candidate == data) {
+			t.Fatal(candidate, e)
+		}
+	}
+	if e := Download(context.Background(), Client(), Offer{}, io.Discard); e == nil {
+		t.Fatal("unchecked offer")
+	}
+}
+func TestRedirectPolicy(t *testing.T) {
+	c := Client()
+	api, _ := http.NewRequest("GET", endpoint, nil)
+	asset, _ := http.NewRequest("GET", releaseBase+"v0.9.14/a.exe", nil)
+	for _, x := range []string{"http://release-assets.githubusercontent.com/a", "https://evil.invalid/a", "https://x@release-assets.githubusercontent.com/a", "https://release-assets.githubusercontent.com:8443/a"} {
+		r, _ := http.NewRequest("GET", x, nil)
+		if c.CheckRedirect(r, []*http.Request{asset}) == nil {
+			t.Fatal(x)
+		}
+	}
+	r, _ := http.NewRequest("GET", "https://release-assets.githubusercontent.com/a", nil)
+	if c.CheckRedirect(r, []*http.Request{asset}) != nil || c.CheckRedirect(r, []*http.Request{api}) == nil {
+		t.Fatal("redirect policy")
+	}
+}

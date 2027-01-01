@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/Lerrmar/Home_Bills/internal/update"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/Lerrmar/Home_Bills/internal/app"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
@@ -17,9 +19,13 @@ import (
 )
 
 type Desktop struct {
-	ctx        context.Context
-	svc        *app.Service
-	background backgroundState
+	transferMu                   sync.Mutex
+	transferPath, transferDigest string
+	ctx                          context.Context
+	svc                          *app.Service
+	background                   backgroundState
+	releaseMu                    sync.Mutex
+	offer                        update.Offer
 }
 
 func (d *Desktop) startup(ctx context.Context) { d.ctx = ctx; d.startBackground(ctx) }

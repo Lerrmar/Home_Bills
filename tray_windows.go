@@ -54,7 +54,11 @@ type notificationIcon struct {
 
 func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 func addTray(hwnd uintptr) bool {
-	icon, _, _ := user32.NewProc("LoadIconW").Call(0, 32512)
+	instance, _, _ := kernel32.NewProc("GetModuleHandleW").Call(0)
+	icon, _, _ := user32.NewProc("LoadIconW").Call(instance, 1)
+	if icon == 0 {
+		icon, _, _ = user32.NewProc("LoadIconW").Call(0, 32512)
+	}
 	n := notificationIcon{Window: hwnd, ID: 1, Flags: 1 | 2 | 4, Callback: trayMessage, Icon: icon}
 	n.Size = uint32(unsafe.Sizeof(n))
 	copy(n.Tip[:], windows.StringToUTF16("Home Bills"))

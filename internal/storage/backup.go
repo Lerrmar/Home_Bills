@@ -247,6 +247,11 @@ func validateBackup(ctx context.Context, c *sql.Conn) error {
 // An automatic pre-restore snapshot is created before the transaction. Existing
 // DB connections and the file itself remain in place; rollback is atomic.
 func (s *Store) Restore(ctx context.Context, path string) (string, error) {
+	return s.RestoreChecked(ctx, path, "")
+}
+
+// RestoreChecked binds the explicit preview to the exact snapshot being restored.
+func (s *Store) RestoreChecked(ctx context.Context, path, digest string) (string, error) {
 	if !validBackupPath(path) {
 		return "", errors.New("Выберите файл .homebills")
 	}
@@ -256,8 +261,12 @@ func (s *Store) Restore(ctx context.Context, path string) (string, error) {
 	}
 	defer os.RemoveAll(dir)
 	candidate := filepath.Join(dir, "candidate")
-	if e = importer.WriteNewFile(candidate, func(w io.Writer) error { return importer.CopyStableFile(ctx, path, w) }); e != nil {
+	h := sha256.New()
+	if e = importer.WriteNewFile(candidate, func(w io.Writer) error { return importer.CopyStableFile(ctx, path, io.MultiWriter(w, h)) }); e != nil {
 		return "", e
+	}
+	if digest != "" && hex.EncodeToString(h.Sum(nil)) != digest {
+		return "", errors.New("Копия изменилась после предварительной проверки")
 	}
 	c, e := s.db.Conn(ctx)
 	if e != nil {
@@ -334,4 +343,62 @@ func readRowsConn(ctx context.Context, c *sql.Conn, q string, read func(*sql.Row
 		}
 	}
 	return rows.Err()
+}
+
+// BackupPreview contains only counts, schema and the digest of the selected
+// snapshot. It validates the same invariants as Restore without changing data.
+type BackupPreview struct {
+	Schema     int    `json:"schema"`
+	Properties int    `json:"properties"`
+	Accounts   int    `json:"accounts"`
+	Documents  int    `json:"documents"`
+	Payments   int    `json:"payments"`
+	Meters     int    `json:"meters"`
+	Receipts   int    `json:"receipts"`
+	Digest     string `json:"-"`
+}
+
+func (s *Store) InspectBackup(ctx context.Context, path string) (BackupPreview, error) {
+	var result BackupPreview
+	if !validBackupPath(path) {
+		return result, errors.New("Выберите .homebills")
+	}
+	dir, e := os.MkdirTemp(s.dir, "inspect-")
+	if e != nil {
+		return result, e
+	}
+	defer os.RemoveAll(dir)
+	candidate := filepath.Join(dir, "candidate")
+	h := sha256.New()
+	e = importer.WriteNewFile(candidate, func(w io.Writer) error { return importer.CopyStableFile(ctx, path, io.MultiWriter(w, h)) })
+	if e != nil {
+		return result, e
+	}
+	c, e := s.db.Conn(ctx)
+	if e != nil {
+		return result, e
+	}
+	defer c.Close()
+	if _, e = c.ExecContext(ctx, "ATTACH DATABASE ? AS restore", candidate); e != nil {
+		return result, e
+	}
+	defer c.ExecContext(context.Background(), "DETACH DATABASE restore")
+	if e = validateBackup(ctx, c); e != nil {
+		return result, e
+	}
+	if e = c.QueryRowContext(ctx, "PRAGMA restore.user_version").Scan(&result.Schema); e != nil {
+		return result, e
+	}
+	for t, n := range map[string]*int{"properties": &result.Properties, "accounts": &result.Accounts, "documents": &result.Documents, "payments": &result.Payments, "payment_receipts": &result.Receipts} {
+		if e = c.QueryRowContext(ctx, "SELECT count(*) FROM restore."+t).Scan(n); e != nil {
+			return result, e
+		}
+	}
+	if result.Schema == SchemaVersion {
+		if e = c.QueryRowContext(ctx, "SELECT count(*) FROM restore.meter_documents").Scan(&result.Meters); e != nil {
+			return result, e
+		}
+	}
+	result.Digest = hex.EncodeToString(h.Sum(nil))
+	return result, nil
 }

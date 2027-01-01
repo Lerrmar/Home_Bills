@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
+	"github.com/Lerrmar/Home_Bills/internal/storage"
 	"time"
 )
 
@@ -45,6 +46,39 @@ func (s *Service) Restore(path, confirmation string) (string, error) {
 	safety, e := s.repo.Restore(ctx, path)
 	if e != nil {
 		return "", errors.New("Копия не восстановлена. Проверьте формат, целостность и свободное место. Текущая база не заменена")
+	}
+	s.watcher = importer.Watcher{}
+	return safety, nil
+}
+
+// InspectTransfer and RestoreTransfer use the same validated local backup format.
+func InspectTransfer(s *Service, path string) (storage.BackupPreview, error) {
+	repo, ok := s.repo.(*storage.Store)
+	if !ok {
+		return storage.BackupPreview{}, errors.New("Локальная база недоступна")
+	}
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	p, e := repo.InspectBackup(ctx, path)
+	if e != nil {
+		return storage.BackupPreview{}, errors.New("Не удалось проверить резервную копию")
+	}
+	return p, nil
+}
+func RestoreTransfer(s *Service, path, digest, confirmation string) (string, error) {
+	repo, ok := s.repo.(*storage.Store)
+	if !ok || digest == "" || confirmation != "ВОССТАНОВИТЬ" {
+		return "", errors.New("Требуется проверенная копия и подтверждение")
+	}
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	safety, e := repo.RestoreChecked(ctx, path, digest)
+	if e != nil {
+		return "", errors.New("Копия изменилась или не прошла проверку. Текущая база сохранена")
 	}
 	s.watcher = importer.Watcher{}
 	return safety, nil

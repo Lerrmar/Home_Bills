@@ -5,6 +5,7 @@ const build = () => {
   if (result.status !== 0) { if (!process.argv.includes('--watch')) process.exit(result.status ?? 1); return; }
   mkdirSync('dist', {recursive:true});
   for (const f of ['index.html','style.css','kvitan.webp','paper.css']) copyFileSync('src/'+f,'dist/'+f);
+  copyFileSync('../packaging/HomeBills.png','dist/HomeBills.png');
   const pdf='node_modules/pdfjs-dist/';
   mkdirSync('dist/pdfjs',{recursive:true});
   for (const f of ['pdf.min.mjs','pdf.worker.min.mjs']) copyFileSync(pdf+'legacy/build/'+f,'dist/pdfjs/'+f);

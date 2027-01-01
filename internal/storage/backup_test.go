@@ -187,3 +187,78 @@ func TestRestoreRejectsInvalidQRWithoutReplacingCurrentDatabase(t *testing.T) {
 		t.Fatal(docs, e)
 	}
 }
+
+func TestTransferPreviewExactBytesAcrossProfiles(t *testing.T) {
+	ctx := context.Background()
+	source, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer source.Close()
+	dest, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer dest.Close()
+	p, e := source.SaveProperty(ctx, domain.Property{Name: "Synthetic transfer", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := source.SaveAccount(ctx, domain.Account{PropertyID: p, ProviderID: 1, Number: "00001", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	pdf := demoPDF("transfer")
+	id, _, e := source.ImportDocument(ctx, "demo.pdf", pdf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	amount := int64(10000)
+	if e = source.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p, AccountID: &a, Period: "2026-01", Amount: &amount, Accrued: &amount, Confirmed: true}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = source.AddPayment(ctx, domain.PaymentInput{DocumentID: id, Amount: 3000, PaidOn: "2026-02-02"}); e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(t.TempDir(), "copy.homebills")
+	if e = source.Backup(ctx, path); e != nil {
+		t.Fatal(e)
+	}
+	preview, e := dest.InspectBackup(ctx, path)
+	if e != nil || preview.Documents != 1 || preview.Accounts != 1 || preview.Payments != 1 || preview.Schema != SchemaVersion || preview.Digest == "" {
+		t.Fatal(preview, e)
+	}
+	if rows, e := dest.Documents(ctx); e != nil || len(rows) != 0 {
+		t.Fatal("preview modified target")
+	}
+	// Replace with a different valid snapshot; exact previously previewed digest must fail.
+	if _, e = source.SaveProperty(ctx, domain.Property{Name: "Other synthetic", Active: true}); e != nil {
+		t.Fatal(e)
+	}
+	replacement := filepath.Join(t.TempDir(), "replacement.homebills")
+	if e = source.Backup(ctx, replacement); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = dest.RestoreChecked(ctx, replacement, preview.Digest); e == nil {
+		t.Fatal("accepted different snapshot")
+	}
+	if rows, e := dest.Documents(ctx); e != nil || len(rows) != 0 {
+		t.Fatal("changed target")
+	}
+	safety, e := dest.RestoreChecked(ctx, path, preview.Digest)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = os.Stat(safety); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := dest.DocumentBytes(ctx, id); e != nil || !bytes.Equal(got, pdf) {
+		t.Fatal("original not restored", e)
+	}
+	if got, e := dest.Payments(ctx); e != nil || len(got) != 1 || got[0].Amount != 3000 {
+		t.Fatal("payment not restored", e)
+	}
+	if w, e := dest.WatchSettings(ctx); e != nil || w.Enabled {
+		t.Fatal("watch enabled", e)
+	}
+}

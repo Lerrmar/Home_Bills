@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/Lerrmar/Home_Bills/internal/analytics"
+	"github.com/Lerrmar/Home_Bills/internal/app"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
+	"github.com/Lerrmar/Home_Bills/internal/storage"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -63,4 +65,35 @@ func (d *Desktop) RestoreBackup(confirmation string) (string, error) {
 		return "", e
 	}
 	return d.svc.Restore(path, confirmation)
+}
+
+// PreviewTransfer selects a copy and validates it without touching the live DB.
+// The final restore revalidates the bytes and requires the same SHA-256.
+func (d *Desktop) PreviewTransfer() (*storage.BackupPreview, error) {
+	d.transferMu.Lock()
+	defer d.transferMu.Unlock()
+	d.transferPath = ""
+	d.transferDigest = ""
+	if d.ctx == nil {
+		return nil, errors.New("Окно приложения недоступно")
+	}
+	path, e := runtime.OpenFileDialog(d.ctx, runtime.OpenDialogOptions{Title: "Выберите копию для переноса", Filters: backupFilters})
+	if e != nil || path == "" {
+		return nil, e
+	}
+	preview, e := app.InspectTransfer(d.svc, path)
+	if e != nil {
+		return nil, e
+	}
+	d.transferPath = path
+	d.transferDigest = preview.Digest
+	return &preview, nil
+}
+func (d *Desktop) RestoreTransfer(confirmation string) (string, error) {
+	d.transferMu.Lock()
+	defer d.transferMu.Unlock()
+	path, digest := d.transferPath, d.transferDigest
+	d.transferPath = ""
+	d.transferDigest = ""
+	return app.RestoreTransfer(d.svc, path, digest, confirmation)
 }

@@ -1,0 +1,65 @@
+name: Windows x64 release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --version=6.4.3 --yes --no-progress
+            if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
+          }
+          if (!(Test-Path $iscc)) { throw 'ISCC unavailable' }
+      - name: Tests and packages
+        shell: pwsh
+        run: ./packaging/release.ps1
+      - name: Native smoke (isolated installation, no app launch)
+        shell: pwsh
+        run: ./packaging/smoke.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeBills-win64
+          path: build/release/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: HomeBills-win64
+          path: dist
+      - name: Publish tested tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem dist -File | Select-Object -ExpandProperty FullName)
+          if ($files.Count -ne 3) { throw 'Unexpected release contents' }
+          gh release create "$env:GITHUB_REF_NAME" @files --repo "$env:GITHUB_REPOSITORY" --verify-tag --title "Home Bills $env:GITHUB_REF_NAME" --generate-notes
+          if ($LASTEXITCODE) { throw 'Release publication failed' }

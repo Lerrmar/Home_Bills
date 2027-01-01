@@ -200,10 +200,16 @@ async function backupWork(fn:()=>Promise<void>){
  finally{busy=false;backing=false;setControls();el<HTMLButtonElement>('backup-save').disabled=false;el<HTMLButtonElement>('backup-restore').disabled=false;backupConfirm.disabled=false;el<HTMLButtonElement>('backup-cancel').disabled=false;backupSubmit.disabled=backupConfirm.value!=='ВОССТАНОВИТЬ';backupDialog.close();}
 }
 el('backup-save').onclick=()=>void backupWork(async()=>{backupStatus('Создаём согласованную копию…');const ok=await window.go!.main!.Desktop!.SaveBackup();backupStatus(ok?'Резервная копия сохранена.':'Сохранение отменено.');});
-el('backup-restore').onclick=()=>{if(!state||workActive())return;backupConfirm.value='';backupSubmit.disabled=true;backupDialog.showModal();};
+el('backup-restore').onclick=async()=>{if(!state||workActive())return;
+ busy=true;setControls();el<HTMLButtonElement>('backup-restore').disabled=true;backupStatus('Проверяем выбранную копию…');
+ try{const p=await window.go!.main!.Desktop!.PreviewTransfer();if(!p){backupStatus('Выбор отменён.');return;}
+ el('transfer-preview').textContent='Схема '+p.schema+' · объектов: '+p.properties+' · ЛС: '+p.accounts+' · PDF: '+p.documents+' · записей платежей: '+p.payments+' · чеков: '+p.receipts+' · PDF с показаниями: '+p.meters+'.';
+ backupConfirm.value='';backupSubmit.disabled=true;backupStatus('Копия проверена. Ожидается подтверждение.');backupDialog.showModal();
+ }catch(e){backupStatus(typeof e==='string'?e:'Не удалось проверить копию.');}finally{busy=false;setControls();el<HTMLButtonElement>('backup-restore').disabled=false;}
+};
 backupConfirm.oninput=()=>{backupSubmit.disabled=backing||backupConfirm.value!=='ВОССТАНОВИТЬ';};
 el('backup-cancel').onclick=()=>{if(!backing)backupDialog.close();};backupDialog.addEventListener('cancel',e=>{if(backing)e.preventDefault()});
-el<HTMLFormElement>('backup-form').onsubmit=e=>{e.preventDefault();if(backupConfirm.value!=='ВОССТАНОВИТЬ')return;void backupWork(async()=>{backupStatus('Проверяем и восстанавливаем копию…');const safety=await window.go!.main!.Desktop!.RestoreBackup(backupConfirm.value);if(!safety){backupStatus('Восстановление отменено.');return;}clearImportReport();state=await bridge()!.Bootstrap();await loadWatch();scheduleWatch();await refreshCatalog();await refreshDocuments();render();void refreshNotifications();backupStatus('База восстановлена. Автоимпорт выключен. Страховочная копия: '+safety);});};
+el<HTMLFormElement>('backup-form').onsubmit=e=>{e.preventDefault();if(backupConfirm.value!=='ВОССТАНОВИТЬ')return;void backupWork(async()=>{backupStatus('Проверяем и восстанавливаем копию…');const safety=await window.go!.main!.Desktop!.RestoreTransfer(backupConfirm.value);if(!safety){backupStatus('Восстановление отменено.');return;}clearImportReport();state=await bridge()!.Bootstrap();await loadWatch();scheduleWatch();await refreshCatalog();await refreshDocuments();render();void refreshNotifications();backupStatus('База восстановлена. Автоимпорт выключен. Страховочная копия: '+safety);});};
 let bg:BackgroundSettings|undefined;
 const bgKeys=['tray','autostart','notifications','backup'] as const;
 function renderBackground(){for(const k of bgKeys){const c=el<HTMLInputElement>('bg-'+k);c.disabled=!bg;c.checked=bg?.[k]??false;}el<HTMLButtonElement>('bg-save').disabled=!bg;if(bg)el('bg-status').textContent=bg.status|| (bg.trayAvailable?'Значок Windows доступен.':'Значок Windows пока недоступен.');}
@@ -215,3 +221,12 @@ initAnalytics(bridge,f=>window.go!.main!.Desktop!.ExportAnalytics(f));
 initNotifications(bridge,report,target=>void openNotice(target));
 void start();
 export {};
+
+const updateCheck=el<HTMLButtonElement>('update-check'),updateDownload=el<HTMLButtonElement>('update-download');
+let updateBusy=false;
+updateCheck.onclick=async()=>{if(updateBusy||!state)return;updateBusy=true;updateCheck.disabled=true;updateDownload.hidden=true;el('update-status').textContent='Проверяем опубликованный релиз GitHub…';
+try{const offer=await window.go!.main!.Desktop!.CheckUpdate();el('update-status').textContent=(offer.available?'Версия '+offer.version+'. ':'')+offer.message;updateDownload.hidden=!offer.downloadable;}
+catch(err){el('update-status').textContent=typeof err==='string'?err:'GitHub недоступен. Приложение работает локально.';}finally{updateBusy=false;updateCheck.disabled=false;}};
+updateDownload.onclick=async()=>{if(updateBusy||workActive())return;updateBusy=true;busy=true;setControls();updateCheck.disabled=true;updateDownload.disabled=true;el('update-status').textContent='Создаём страховочную копию и проверяем установщик…';
+try{const saved=await window.go!.main!.Desktop!.DownloadUpdate();el('update-status').textContent=saved?'Установщик сохранён и SHA-256 совпадает. Закройте Home Bills (включая трей) и запустите файл вручную. Страховочная копия сохранена.':'Выбор отменён.';}
+catch(err){el('update-status').textContent=typeof err==='string'?err:'Не удалось сохранить проверенный установщик.';}finally{updateBusy=false;busy=false;setControls();updateCheck.disabled=false;updateDownload.disabled=false;}};
