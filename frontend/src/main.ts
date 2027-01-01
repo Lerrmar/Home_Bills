@@ -1,3 +1,4 @@
+import {readMotion,saveMotion} from './appearance.js';
 import {readUI,writeUI} from './ui-state.js';
 import {initMeters,refreshMeters,metersBusy,type MeterService} from "./meters.js";
 import {initAnalytics,refreshAnalytics,analyticsBusy,type AnalyticsService} from "./analytics.js";
@@ -14,6 +15,12 @@ const period = el<HTMLInputElement>('period');
 const themeGroup = el<HTMLFieldSetElement>('theme-group');
 const reset = el<HTMLButtonElement>('reset-period');
 const status = el<HTMLDivElement>('status');
+const motion=el<HTMLInputElement>('motion-enabled');
+function applyMotion(enabled:boolean){motion.checked=enabled;document.documentElement.dataset.motion=enabled?'on':'off';}
+applyMotion(readMotion());
+motion.onchange=()=>{applyMotion(motion.checked);const saved=saveMotion(motion.checked);el('motion-note').textContent=(saved?'Сохранено.':'Не удалось сохранить; действует до закрытия окна.')+' Системное ограничение движения имеет приоритет.';};
+document.querySelector<HTMLAnchorElement>('.skip-link')!.onclick=e=>{e.preventDefault();el('page-title').focus();};
+
 let state: AppState | undefined;
 let busy = false;
 let statusTimer=0;
@@ -91,6 +98,7 @@ el('import-watch-settings').addEventListener('click',()=>switchPage('settings'))
 const overviewImport=(folder=false)=>{if(!workActive()){switchPage('documents');el(folder?'import-folder':'import-files').click()}};
 el('overview-import').onclick=()=>overviewImport();
 document.addEventListener('overview-import',e=>overviewImport((e as CustomEvent<boolean>).detail));
+document.addEventListener('overview-review',()=>{switchPage('documents');el('archive-heading').scrollIntoView({block:'start'});el('archive-heading').focus({preventScroll:true});});
 for(const button of document.querySelectorAll<HTMLButtonElement>('[data-settings-target]'))button.onclick=()=>{
  const section=el(button.dataset.settingsTarget!);section.scrollIntoView({block:'start'});section.querySelector<HTMLElement>('h2')?.focus({preventScroll:true});
 };

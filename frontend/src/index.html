@@ -7,6 +7,7 @@
   <title>Home Bills</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="paper.css">
 </head>
 <body>
+  <a class="skip-link" href="#page-title">К содержимому</a>
   <div class="shell">
     <aside class="sidebar">
       <div class="brand"><span class="kit-logo" title="Квитантик"></span>Home Bills</div>
@@ -26,26 +27,27 @@
         <div id="month-tools"><div class="month-nav"><button id="prev-month" aria-label="Предыдущий месяц">‹</button><label><span id="month-name">Месяц</span><input id="period" aria-label="Расчётный период" type="month" min="0001-01" max="9999-12" disabled></label><button id="next-month" aria-label="Следующий месяц">›</button></div><button class="action" id="overview-import">＋ Добавить PDF</button></div>
       </header>
       <div id="status" role="status" aria-live="polite" class="status">Открываем локальное хранилище…</div>
+      <div id="import-progress" class="operation-progress" hidden><label for="import-progress-bar">Обработка PDF</label><progress id="import-progress-bar" max="1" value="0"></progress><span id="import-progress-count"></span></div>
       <section id="overview" class="page" aria-labelledby="page-title" tabindex="-1">
         <div class="scope-bar"><span id="overview-scope" tabindex="-1" aria-live="polite">Все объекты · Все поставщики</span><button type="button" class="secondary" id="overview-clear" hidden>Сбросить выборку</button></div>
         <div class="bill-layout">
           <article class="balance"><h2>Осталось</h2><strong id="overview-remaining">—</strong>
-            <div class="balance-line">Оплачено <b id="overview-paid">—</b></div>
+            <div class="balance-line">Учтено оплат <b id="overview-paid">—</b></div>
             <div class="balance-line"><span title="Сумма из квитанций может включать прошлый долг и перерасчёт">К оплате по PDF</span> <b id="overview-sum">—</b></div>
             <progress id="bill-progress" max="100" aria-label="Доля оплаты по квитанциям" hidden></progress>
             <small class="balance-hint">По PDF — с возможным долгом и перерасчётом.</small>
             <small id="bill-progress-text" hidden></small>
             <small id="overview-remaining-note"></small>
-            <div id="kitten" role="img" aria-label="Квитантик" title="Квитантик"></div>
+            <div class="kit-companion"><div id="kitten" aria-hidden="true"></div><div class="kit-message"><b>Квитантик</b><p id="kit-message">Загружаем локальные данные…</p></div></div>
           </article>
           <div class="tickets">
             <section class="panel"><div class="ticket-head"><h2>К оплате</h2><details id="bill-filters"><summary>Фильтры</summary><div class="document-filters"><label>Объект<select id="overview-property"></select></label><label>Поставщик<select id="overview-provider"></select></label></div></details></div><div id="overview-rows"></div></section>
             <section class="panel" id="review-ticket" hidden><h2>К проверке</h2><div id="review-rows"></div></section>
-            <section class="panel" id="paid-ticket" hidden><h2>Уже оплачено</h2><div id="paid-rows"></div></section>
+            <section class="panel" id="paid-ticket" hidden><h2>Оплата отмечена</h2><div id="paid-rows"></div></section>
             <section class="panel" id="zero-ticket" hidden><h2>Без суммы к оплате</h2><div id="zero-rows"></div></section>
           </div>
         </div>
-        <div class="bill-note"><span id="overview-sum-note"></span> · Нет квитанции <b id="overview-missing">—</b> · PDF за месяц <b id="document-total">0</b> · <span id="overview-pending"></span><p id="overview-warning"></p></div>
+        <div class="bill-note"><span id="overview-sum-note"></span> · Нет квитанции <b id="overview-missing">—</b> · PDF за месяц <b id="document-total">0</b> · <span id="overview-pending"></span><p id="overview-warning"></p><button class="secondary" id="overview-review-all" hidden>Все неподтверждённые PDF в архиве</button></div>
         <section class="panel providers" hidden><div class="panel-head"><h2>Поставщики</h2><span id="overview-account-count" hidden></span><span id="provider-count" class="muted">—</span></div><ul id="overview-providers"></ul></section>
       </section>
       <section id="documents" class="page" hidden aria-labelledby="page-title">
@@ -91,7 +93,7 @@
       <dialog id="qr-dialog" aria-labelledby="qr-title"><h2 id="qr-title">QR из квитанции</h2><p id="large-qr-details"></p><img id="large-qr" alt="Исходный платёжный QR"><p class="muted">Перед оплатой сверьте реквизиты и сумму в банковском приложении.</p><div class="dialog-actions"><button class="secondary" id="large-qr-close">Закрыть</button></div></dialog>
       <dialog id="pdf-dialog" aria-labelledby="pdf-title">
         <div class="pdf-header"><div><h2 id="pdf-title">Просмотр PDF</h2><p id="pdf-name" class="muted"></p></div><button class="secondary" id="pdf-close">Закрыть</button></div>
-        <div class="pdf-controls"><button class="secondary" id="pdf-prev" disabled>←</button><span id="pdf-page">—</span><button class="secondary" id="pdf-next" disabled>→</button><button class="secondary" id="pdf-zoom" disabled>Увеличить</button><button class="secondary" id="pdf-review">Проверить поля</button><button class="secondary" id="pdf-export" disabled>Сохранить PDF</button></div>
+        <div class="pdf-controls"><button class="secondary" id="pdf-prev" aria-label="Предыдущая страница PDF" disabled>←</button><span id="pdf-page">—</span><button class="secondary" id="pdf-next" aria-label="Следующая страница PDF" disabled>→</button><button class="secondary" id="pdf-zoom" disabled>Увеличить</button><button class="secondary" id="pdf-review">Проверить поля</button><button class="secondary" id="pdf-export" disabled>Сохранить PDF</button></div>
         <div id="pdf-view" class="pdf-view"><p id="pdf-status" role="status">Загрузка…</p><canvas id="pdf-canvas" hidden></canvas><img id="receipt-image" alt="Банковский чек" hidden></div>
       </dialog>
       <dialog id="link-dialog" aria-labelledby="link-title">
@@ -212,9 +214,9 @@
       <section id="settings" class="page" hidden aria-labelledby="page-title">
         <nav class="settings-jumps" aria-label="Быстрые переходы в настройках"><button class="secondary" data-settings-target="settings-watch">Автоимпорт</button><button class="secondary" data-settings-target="settings-theme">Оформление</button><button class="secondary" data-settings-target="settings-background">Фоновая работа</button><button class="secondary" data-settings-target="settings-backup">Резервирование</button><button class="secondary" data-settings-target="settings-integrity">Проверка базы</button></nav>
         <section class="panel settings-panel" id="settings-watch"><h2 tabindex="-1">Папка квитанций</h2><p>Home Bills проверяет выбранную папку при запуске и с выбранным интервалом во время работы. После обработки PDF переименовываются в этой же папке: ММ.ГГГГ, объект и поставщик. Неясные квитанции получают имя «На проверку». Содержимое файлов не меняется.</p><div id="watch-path" class="row-detail muted">Папка не выбрана</div><div class="row-actions"><button class="action" id="watch-choose" disabled>Выбрать папку</button><button class="secondary" id="watch-scan" disabled>Проверить сейчас</button></div><label class="field"><span><input type="checkbox" id="watch-enabled" disabled> Автоматически импортировать PDF</span></label><label class="field">Интервал проверки<select id="watch-interval" disabled><option value="30">30 секунд</option><option value="60" selected>1 минута</option><option value="300">5 минут</option><option value="900">15 минут</option></select></label><p id="watch-status" role="status" aria-live="polite">Ожидание запуска</p></section>
-        <section class="panel settings-panel" id="settings-theme"><h2 tabindex="-1">Оформление</h2><p>Выбор сохраняется на этом компьютере.</p><fieldset id="theme-group" disabled><legend>Цветовая тема</legend><div class="themes"><label><input type="radio" name="theme" value="system" checked><span>Системная</span></label><label><input type="radio" name="theme" value="light"><span>Светлая</span></label><label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label></div></fieldset></section>
+        <section class="panel settings-panel" id="settings-theme"><h2 tabindex="-1">Оформление</h2><p>Выбор сохраняется на этом компьютере.</p><fieldset id="theme-group" disabled><legend>Цветовая тема</legend><div class="themes"><label><input type="radio" name="theme" value="system" checked><span>Системная</span></label><label><input type="radio" name="theme" value="light"><span>Светлая</span></label><label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label></div></fieldset><div class="motion-option"><label><input id="motion-enabled" type="checkbox" checked> Анимации интерфейса и Квитантика</label><p class="muted" id="motion-note" role="status">Системное ограничение движения имеет приоритет.</p></div></section>
         <section class="panel settings-panel"><h2>Расчётный период</h2><p>По умолчанию открывается последний выбранный месяц.</p><button id="reset-period" class="secondary" disabled>Использовать текущий месяц</button></section>
-        <section class="panel settings-panel"><h2>Хранилище</h2><p>Home Bills <span id="version">0.9.11</span> · Локальный режим</p><dl><div><dt>Тип базы</dt><dd>SQLite</dd></div><div><dt>Версия схемы</dt><dd id="schema">—</dd></div><div><dt>Расположение (Windows)</dt><dd>%LOCALAPPDATA%\HomeBills</dd></div><div><dt>Облачная синхронизация</dt><dd>Не используется</dd></div></dl></section>
+        <section class="panel settings-panel"><h2>Хранилище</h2><p>Home Bills <span id="version">0.9.12</span> · Локальный режим</p><dl><div><dt>Тип базы</dt><dd>SQLite</dd></div><div><dt>Версия схемы</dt><dd id="schema">—</dd></div><div><dt>Расположение (Windows)</dt><dd>%LOCALAPPDATA%\HomeBills</dd></div><div><dt>Облачная синхронизация</dt><dd>Не используется</dd></div></dl></section>
         <section class="panel settings-panel"><h2>Старые браузерные профили</h2><p>Личные кабинеты больше не открываются из Home Bills. По желанию удалите только четыре старых изолированных профиля Home Bills. Обычные профили Edge, база и PDF не затрагиваются. Закройте Edge и его фоновые процессы.</p><button class="secondary" id="legacy-clean">Удалить старые профили</button></section>
         <dialog id="legacy-dialog" aria-labelledby="legacy-title"><form id="legacy-form"><h2 id="legacy-title">Удалить старые изолированные профили?</h2><p>Локальные данные входа и кэш в этих профилях будут удалены необратимо. Введите <strong>УДАЛИТЬ ПРОФИЛИ</strong>.</p><label class="field">Подтверждение<input id="legacy-text" autocomplete="off" required></label><div class="dialog-actions"><button type="button" class="secondary" id="legacy-cancel">Отмена</button><button type="submit" class="danger-button" id="legacy-submit" disabled>Удалить</button></div></form></dialog>
         <section class="panel settings-panel" id="settings-integrity"><h2 tabindex="-1">Целостность хранилища</h2><p class="muted">Локальная проверка SQLite и ссылок, без изменения записей. База и резервные копии не зашифрованы.</p><button id="check-integrity" class="secondary">Проверить базу</button><p id="integrity-status" role="status"></p></section>

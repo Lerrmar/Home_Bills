@@ -241,3 +241,95 @@ input[type=month],dialog input,select,.themes label{border-color:var(--control-l
 
 .archive-tools{border-top:0}
 .review-reason{font-size:13px;overflow-wrap:anywhere}
+
+/* 0.9.12 — paper polish, compact companion, finite motion, keyboard access */
+.skip-link{position:fixed;top:8px;left:8px;z-index:30;background:var(--card);color:var(--text);border:2px solid var(--text);border-radius:8px;padding:12px 16px;transform:translateY(-160%)}
+.skip-link:focus{transform:none}
+.nav{min-height:44px;font-size:clamp(14px,1.05vw,17px);border-radius:9px}
+.nav svg{flex-shrink:0}
+button.action,button.secondary,button.danger-button,.row-more summary,.annual-table button{min-height:38px;line-height:1.25}
+.row-actions .secondary,.doc-row .action,.row-more summary,.dialog-actions .secondary,.pdf-controls button{font-size:13px}
+.document-filters select,.document-filters input:not([type=checkbox]){min-height:38px}
+.dialog-actions,.pdf-controls{flex-wrap:wrap}
+dialog{overflow-wrap:anywhere;scroll-padding:8px}
+.panel :is(button,summary,input,select):focus-visible{outline-offset:2px}
+#overview-review-all{margin-top:8px}
+.bill.review .bill-actions{grid-row:1;grid-column:3}
+.bill.review .bill-actions button{white-space:normal;max-width:180px;font-size:14px}
+.bill.review .bill-more{grid-column:2/-1}
+.balance{max-height:none;align-self:start;padding-bottom:16px}
+.balance>strong{font-size:clamp(22px,15cqw,76px)}
+.kit-companion{display:flex;flex-direction:column;align-items:center;min-width:0;margin-top:12px;gap:8px}
+#kitten{width:min(100%,290px,34vh);margin:0;aspect-ratio:1.03;flex:none}
+#kitten[data-mood=working],#kitten[data-mood=missing],#kitten[data-mood=unavailable]{background-position:left bottom}
+#kitten[data-mood=zero]{background-position:right bottom}
+.kit-message{width:100%;background:#fff5da;border:2px solid #322719;border-radius:12px;padding:9px 12px;color:#191711;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.kit-message b{font-size:14px;letter-spacing:0}
+.kit-message p{color:#3c321b;margin:3px 0 0}
+.operation-progress{background:var(--card);border:var(--frame);border-radius:12px;padding:9px 14px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;margin-bottom:12px;font-size:13px;color:var(--text)}
+.operation-progress progress{width:100%;accent-color:var(--accent)}
+.operation-progress span{font-variant-numeric:tabular-nums}
+.motion-option{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+.motion-option label{display:flex;align-items:center;gap:8px;min-height:38px;font-weight:650}
+.motion-option input{width:18px;height:18px;flex:none}
+#kitten[data-mood=mail]{animation:kit-arrive 240ms ease-out both}
+#kitten[data-mood=review],#kitten[data-mood=working]{animation:kit-check 240ms ease-out both}
+#kitten[data-mood=paid],#kitten[data-mood=zero]{animation:kit-done 300ms ease-out both}
+@keyframes kit-arrive{from{transform:translateY(4px);opacity:.8}to{transform:none;opacity:1}}
+@keyframes kit-check{from{opacity:.7}to{opacity:1}}
+@keyframes kit-done{0%{transform:scale(.97)}100%{transform:none}}
+.status.success:not(.status-quiet){animation:status-arrive 200ms ease-out}
+@keyframes status-arrive{from{opacity:.75}to{opacity:1}}
+@media(max-width:1120px){
+ .nav{font-size:14px;min-height:48px;line-height:1.2;padding:6px 5px}
+ .nav svg{width:19px;height:19px}
+ #kitten{width:min(100%,260px,34vh)}
+}
+@media(max-width:900px){
+ .sidebar{flex-direction:column;align-items:stretch;gap:4px;padding:6px 10px 8px}
+ .brand{flex-direction:row;align-items:center;justify-content:center;gap:5px;font-size:17px}
+ .kit-logo{width:26px;height:25px}
+ .sidebar nav{width:100%;grid-template-columns:repeat(4,minmax(0,1fr))}
+ .nav{font-size:14px;min-height:38px;gap:5px;flex-direction:row;padding:5px 3px;text-align:center}
+ .balance{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:7px 14px;padding:14px 18px}
+ .kit-companion{grid-column:1/-1;grid-row:auto;display:grid;grid-template-columns:minmax(76px,100px) minmax(0,1fr);align-items:center;margin-top:4px;gap:12px}
+ #kitten{width:100%;max-width:100px;margin:0}
+ #bill-progress{grid-column:1/-1;grid-row:auto;margin:0}
+ .balance small:not(:empty),#bill-progress-text:not([hidden]),.balance .balance-hint{grid-column:1/-1;grid-row:auto}
+ .balance>strong{font-size:33px}
+ #overview-remaining-note{margin-top:0}
+}
+@media(max-width:640px){
+ .nav{font-size:13px;gap:3px;overflow-wrap:normal}
+ .nav svg{width:15px;height:15px}
+ .balance{padding:12px 14px}
+ .balance>strong{font-size:clamp(23px,6.6vw,33px)}
+ .bill.review .bill-actions{grid-column:2;grid-row:2}
+ .bill.review .bill-more{grid-row:3;grid-column:1/-1}
+ .kit-companion{grid-template-columns:72px minmax(0,1fr);gap:8px}
+ .kit-message{font-size:13px;padding:7px 9px}
+ .operation-progress{grid-template-columns:1fr auto;gap:4px 8px}
+ .operation-progress progress{grid-row:2;grid-column:1/-1}
+}
+@media(max-width:380px){.nav{font-size:12px;flex-direction:column;min-height:46px}.nav svg{width:16px;height:16px}}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+ .action:hover,.secondary:hover{transform:none!important}
+}
+:root[data-motion=off] *, :root[data-motion=off] *::before,:root[data-motion=off] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+:root[data-motion=off] .action:hover,:root[data-motion=off] .secondary:hover{transform:none!important}
+.archive-badge{background:var(--accent-soft);color:var(--text);font-size:12px}
+#bill-filters summary,.bill-more summary{min-height:28px;display:list-item;padding:4px 0}
+.balance :focus-visible{outline-color:#191711}
+.nav .notice-badge{right:0}
+.document-filters label:has(input[type=checkbox]),.themes label{min-height:28px}
+/* Keep the explanation in view ahead of decorative art, including short laptop windows. */
+@media(min-width:901px){
+ .kit-companion{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);align-items:center;gap:8px;margin-top:12px}
+ #kitten{width:100%;max-width:210px}
+ .kit-message{padding:9px 10px}
+}
+#kitten[data-mood=mail]{animation-fill-mode:none}
+#kitten[data-mood=review],#kitten[data-mood=working],#kitten[data-mood=paid],#kitten[data-mood=zero]{animation-fill-mode:none}
+/* Old standalone-sprite placement must not leak into its new nested grid. */
+@media(max-width:900px){.kit-companion #kitten{grid-column:1;grid-row:1}.kit-message{grid-column:2;grid-row:1}}
