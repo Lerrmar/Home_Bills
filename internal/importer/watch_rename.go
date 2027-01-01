@@ -18,15 +18,13 @@ import (
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 )
 
-var months = [...]string{"Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"}
-
 // WatchName uses only confirmed catalogue fields. Unverified documents get a
 // distinct review name so the original download name is free for next month.
 func WatchName(period, property, provider, digest string, confirmed bool) string {
 	if confirmed {
 		t, err := time.Parse("2006-01", period)
 		if err == nil && t.Year() > 0 && t.Format("2006-01") == period && strings.TrimSpace(property) != "" && strings.TrimSpace(provider) != "" {
-			return fmt.Sprintf("%s %04d — %s — %s", months[t.Month()-1], t.Year(), safeNamePart(property), safeNamePart(provider))
+			return fmt.Sprintf("%s — %s — %s", t.Format("01.2006"), safeNamePart(property), safeNamePart(provider))
 		}
 	}
 	if b, e := hex.DecodeString(digest); e == nil && len(b) == sha256.Size {

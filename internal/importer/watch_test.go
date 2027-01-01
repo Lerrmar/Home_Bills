@@ -85,7 +85,10 @@ func TestWatchRejectsSymlink(t *testing.T) {
 
 func TestWatchRenameNames(t *testing.T) {
 	hash := strings.Repeat("a", 64)
-	if got := WatchName("2026-11", "Квартира / 1", "Resident ID", hash, true); got != "Ноябрь 2026 — Квартира 1 — Resident ID" {
+	if got := WatchName("2026-05", "Квартира", "Resident ID", hash, true); got != "05.2026 — Квартира — Resident ID" {
+		t.Fatal(got)
+	}
+	if got := WatchName("2026-11", "Квартира / 1", "Resident ID", hash, true); got != "11.2026 — Квартира 1 — Resident ID" {
 		t.Fatal(got)
 	}
 	if got := WatchName("2026-13", "Квартира", "Resident ID", hash, true); got != "На проверку — aaaaaaaaaaaa" {
@@ -94,7 +97,7 @@ func TestWatchRenameNames(t *testing.T) {
 	if got := WatchName("2026-11", "Квартира", "Resident ID", hash, false); got != "На проверку — aaaaaaaaaaaa" {
 		t.Fatal(got)
 	}
-	if !matchesWatchName("Ноябрь 2026 — Квартира (2).PDF", "Ноябрь 2026 — Квартира") || matchesWatchName("Ноябрь 2026 — Квартира (bad).pdf", "Ноябрь 2026 — Квартира") {
+	if !matchesWatchName("11.2026 — Квартира (2).PDF", "11.2026 — Квартира") || matchesWatchName("11.2026 — Квартира (bad).pdf", "11.2026 — Квартира") {
 		t.Fatal("matching")
 	}
 }
@@ -198,10 +201,42 @@ func TestWatchRenameRequiresExactDigest(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = renamePDF(context.Background(), p, info, strings.Repeat("0", 64), "Ноябрь 2026 — Test — Provider"); e == nil {
+	if _, e = renamePDF(context.Background(), p, info, strings.Repeat("0", 64), "11.2026 — Test — Provider"); e == nil {
 		t.Fatal("wrong hash renamed")
 	}
 	if actual, e := os.ReadFile(p); e != nil || !bytes.Equal(actual, b) {
 		t.Fatal(e)
+	}
+}
+
+func TestWatchRenameLegacyMonthName(t *testing.T) {
+	dir := t.TempDir()
+	data := watchPDF("legacy name")
+	old := filepath.Join(dir, "Май 2026 — Test — Provider.pdf")
+	if e := os.WriteFile(old, data, 0600); e != nil {
+		t.Fatal(e)
+	}
+	ctx := context.Background()
+	now := time.Now()
+	var w Watcher
+	for _, at := range []time.Time{now, now.Add(QuietPeriod)} {
+		if _, e := w.Scan(ctx, dir, at, func(_ string, b []byte) (int64, bool, error) { return 1, true, nil }); e != nil {
+			t.Fatal(e)
+		}
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	base := WatchName("2026-05", "Test", "Provider", digest, true)
+	names := map[string]string{digest: base}
+	if r := w.RenameProcessed(ctx, dir, names); r.Renamed != 1 || r.Failed != 0 {
+		t.Fatal(r)
+	}
+	if _, e := os.Stat(old); !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+	if b, e := os.ReadFile(filepath.Join(dir, "05.2026 — Test — Provider.pdf")); e != nil || !bytes.Equal(b, data) {
+		t.Fatal(e)
+	}
+	if r := w.RenameProcessed(ctx, dir, names); r.Renamed != 0 {
+		t.Fatal(r)
 	}
 }

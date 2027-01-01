@@ -66,7 +66,7 @@ func TestFinishWatchNamesAfterRecognition(t *testing.T) {
 	if _, e = os.Stat(original); !os.IsNotExist(e) {
 		t.Fatal(e)
 	}
-	if b, e := os.ReadFile(filepath.Join(folder, "Ноябрь 2026 — Квартира — Resident ID.pdf")); e != nil || !bytes.Equal(b, data) {
+	if b, e := os.ReadFile(filepath.Join(folder, "11.2026 — Квартира — Resident ID.pdf")); e != nil || !bytes.Equal(b, data) {
 		t.Fatal(e)
 	}
 	if b, e := db.DocumentBytes(ctx, d.ID); e != nil || !bytes.Equal(b, data) {

@@ -177,7 +177,7 @@ func TestWatchedNamesOnlyProcessedAndConfirmed(t *testing.T) {
 	if e = s.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &p, AccountID: &a, Period: "2026-11", Amount: &amount, Confirmed: true}); e != nil {
 		t.Fatal(e)
 	}
-	check("Ноябрь 2026 — Квартира тест — Resident ID")
+	check("11.2026 — Квартира тест — Resident ID")
 	if e = s.SetDocumentActive(ctx, id, false); e != nil {
 		t.Fatal(e)
 	}
