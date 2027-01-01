@@ -1,11 +1,11 @@
-import {initConnections,refreshConnections,type ConnectionService} from "./connections.js";
+import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService} from "./notifications.js";
 import {initDocuments,refreshDocuments,refreshOverview,importDropped,documentsBusy,clearImportReport,processWatched,type WatchSettings,type Report,type DocumentService,type DesktopService} from "./documents.js";
-import {initCatalog, refreshCatalog, catalogBusy, type CatalogService} from "./catalog.js";
+import {initCatalog, refreshCatalog, catalogBusy} from "./catalog.js";
 type Theme = 'system' | 'light' | 'dark';
 type Preferences = { theme: Theme; period: string };
 type AppState = { version: string; schemaVersion: number; preferences: Preferences; currentPeriod: string };
-type Service = CatalogService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void>;GetWatchSettings():Promise<WatchSettings>;SaveWatchSettings(p:WatchSettings):Promise<WatchSettings>;ScanWatchFolder():Promise<{report:Report;pending:number[];waiting:number;message:string}> };
-declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService }; connections?: { Manager?: ConnectionService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
+type Service = NotificationService & DocumentService & { Bootstrap(): Promise<AppState>; SavePreferences(p: Preferences): Promise<Preferences>; ResetDatabase(confirmation:string):Promise<void>;GetWatchSettings():Promise<WatchSettings>;SaveWatchSettings(p:WatchSettings):Promise<WatchSettings>;ScanWatchFolder():Promise<{report:Report;pending:number[];waiting:number;message:string}> };
+declare global { interface Window { go?: { app?: { Service?: Service }; main?: { Desktop?: DesktopService } } ; runtime?: {OnFileDrop?(callback:(x:number,y:number,paths:string[])=>void,useDropTarget:boolean):void} } }
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const period = el<HTMLInputElement>('period');
 const themeGroup = el<HTMLFieldSetElement>('theme-group');
@@ -27,12 +27,12 @@ function render() {
 }
 const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
- if (!['overview','settings','catalog','documents','payments','connections'].includes(page)) return;
- for (const id of ['overview','settings','catalog','documents','payments','connections']) el(id).hidden = id !== page;
- if(page==='connections')void refreshConnections();
+ if (!['overview','settings','catalog','documents','payments','notifications'].includes(page)) return;
+ for (const id of ['overview','settings','catalog','documents','payments','notifications']) el(id).hidden = id !== page;
+ if(page==='notifications')void refreshNotifications();
  if(page==='catalog')void refreshCatalog().catch(()=>report('Не удалось обновить справочник','error'));
  if(page==='documents'||page==='overview'||page==='payments')void refreshDocuments().catch(()=>report('Не удалось обновить архив','error'));
- el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'connections' ? 'Подключения' : 'Настройки';
+ el('page-title').textContent = page === 'overview' ? 'Обзор' : page === 'catalog' ? 'Объекты и счета' : page === 'documents' ? 'Квитанции' : page === 'payments' ? 'Платежи' : page === 'notifications' ? 'Уведомления' : 'Настройки';
  document.querySelectorAll<HTMLButtonElement>('.nav').forEach(button => {
   const active = button.dataset.page === page; button.classList.toggle('active',active);
   if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
@@ -54,14 +54,16 @@ el('import-watch-settings').addEventListener('click',()=>switchPage('settings'))
 el('overview-import').addEventListener('click',()=>switchPage('documents'));
 const resetDialog=el<HTMLDialogElement>('reset-dialog'), resetInput=el<HTMLInputElement>('reset-confirm-text'), resetSubmit=el<HTMLButtonElement>('reset-submit');
 let resetting=false;
-let watch:WatchSettings={folder:'',enabled:false};
+let watch:WatchSettings={folder:'',enabled:false,intervalSeconds:60};
 let watchReady=false,watchBusy=false;
-const workActive=()=>busy||watchBusy||documentsBusy()||catalogBusy();
+const workActive=()=>busy||watchBusy||documentsBusy()||catalogBusy()||notificationsBusy();
 function renderWatch(proposed?:boolean){
  el('watch-path').textContent=watch.folder||'Папка не выбрана';
  el<HTMLInputElement>('watch-enabled').checked=proposed??watch.enabled;
  el<HTMLInputElement>('watch-enabled').disabled=!watchReady||watchBusy||!watch.folder;
  el<HTMLButtonElement>('watch-choose').disabled=!watchReady||watchBusy;
+ el<HTMLSelectElement>('watch-interval').value=String(watch.intervalSeconds);
+ el<HTMLSelectElement>('watch-interval').disabled=!watchReady||watchBusy;
  el<HTMLButtonElement>('watch-scan').disabled=!watchReady||watchBusy||!watch.enabled;
 }
 function watchStatus(s:string){el('watch-status').textContent=s;}
@@ -76,17 +78,25 @@ async function configureWatch(fn:()=>Promise<WatchSettings>,proposed?:boolean){
  try{watch=await fn();watchStatus(watch.enabled?'Ожидание проверки папки':'Автоимпорт выключен');}
  catch(err){watchStatus(typeof err==='string'?err:err instanceof Error?err.message:'Не удалось сохранить папку');}
  finally{watchBusy=false;renderWatch();}
- void pollWatch();
+ scheduleWatch(0);
 }
-async function pollWatch(){
- if(!watchReady||!watch.enabled||workActive()||document.querySelector('dialog[open]'))return;
+let watchTimer=0;
+function scheduleWatch(delay=watch.intervalSeconds*1000,followup=false){
+ window.clearTimeout(watchTimer);
+ if(watchReady&&watch.enabled)watchTimer=window.setTimeout(()=>void pollWatch(followup),delay);
+}
+async function pollWatch(followup=false){
+ if(!watchReady||!watch.enabled)return;
+ if(workActive()||document.querySelector('dialog[open]')){scheduleWatch();return;}
  watchBusy=true;renderWatch();
- try{await processWatched(()=>bridge()!.ScanWatchFolder(),watchStatus);}
- finally{watchBusy=false;renderWatch();}
+ let waiting=0;
+ try{await processWatched(async()=>{const result=await bridge()!.ScanWatchFolder();waiting=result.waiting;return result;},watchStatus);}
+ finally{watchBusy=false;renderWatch();scheduleWatch(waiting>0&&!followup?3500:watch.intervalSeconds*1000,waiting>0&&!followup);void refreshNotifications();}
 }
 el('watch-choose').addEventListener('click',()=>void configureWatch(()=>window.go!.main!.Desktop!.ChooseWatchFolder()));
 el('watch-enabled').addEventListener('change',()=>{const enabled=el<HTMLInputElement>('watch-enabled').checked;void configureWatch(()=>bridge()!.SaveWatchSettings({...watch,enabled}),enabled);});
-el('watch-scan').addEventListener('click',()=>void pollWatch());
+el('watch-scan').addEventListener('click',()=>scheduleWatch(0));
+el('watch-interval').addEventListener('change',()=>{const intervalSeconds=Number(el<HTMLSelectElement>('watch-interval').value);void configureWatch(()=>bridge()!.SaveWatchSettings({...watch,intervalSeconds}));});
 el('reset-database').addEventListener('click',()=>{
  if(workActive()){report('Дождитесь завершения текущей операции.','error');return;}
  resetInput.value='';resetSubmit.disabled=true;resetDialog.showModal();
@@ -101,14 +111,27 @@ el('reset-form').addEventListener('submit',async e=>{
  let deleted=false;
  try{
   await svc.ResetDatabase(resetInput.value);deleted=true;clearImportReport();
-  state=await svc.Bootstrap();await loadWatch();await refreshCatalog();await refreshDocuments();render();resetDialog.close();report('База очищена. Можно импортировать квитанции заново.','success');
+  state=await svc.Bootstrap();await loadWatch();scheduleWatch();await refreshCatalog();await refreshDocuments();render();resetDialog.close();report('База очищена. Можно импортировать квитанции заново.','success');
  }catch(err){report(deleted?'База очищена. Перезапустите приложение, чтобы обновить интерфейс.':typeof err==='string'?err:err instanceof Error?err.message:'Не удалось сбросить базу.','error');resetDialog.close();}
  finally{busy=false;resetting=false;resetInput.disabled=false;el<HTMLButtonElement>('reset-cancel').disabled=false;setControls();}
 });
 async function start() {
- try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();void pollWatch();window.setInterval(()=>void pollWatch(),5000); }
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!resetting&&!resetDialog.open)importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
-initConnections(()=>window.go?.connections?.Manager);
+const legacyDialog=el<HTMLDialogElement>('legacy-dialog'),legacyText=el<HTMLInputElement>('legacy-text'),legacySubmit=el<HTMLButtonElement>('legacy-submit');
+let cleaning=false;
+el('legacy-clean').onclick=()=>{if(workActive())return;legacyText.value='';legacySubmit.disabled=true;legacyDialog.showModal();};
+legacyText.oninput=()=>{legacySubmit.disabled=cleaning||legacyText.value!=='УДАЛИТЬ ПРОФИЛИ';};
+el('legacy-cancel').onclick=()=>{if(!cleaning)legacyDialog.close();};
+legacyDialog.addEventListener('cancel',e=>{if(cleaning)e.preventDefault();});
+el<HTMLFormElement>('legacy-form').onsubmit=async e=>{
+ e.preventDefault();if(cleaning||workActive()||legacyText.value!=='УДАЛИТЬ ПРОФИЛИ')return;
+ cleaning=true;busy=true;legacySubmit.disabled=true;legacyText.disabled=true;el<HTMLButtonElement>('legacy-cancel').disabled=true;
+ try{const count=await window.go!.main!.Desktop!.CleanLegacyProfiles(legacyText.value);legacyDialog.close();report(count?'Удалено старых профилей: '+count:'Старых профилей нет.','success');}
+ catch(err){legacyDialog.close();report(typeof err==='string'?err:'Не удалось очистить старые профили.','error');}
+ finally{cleaning=false;busy=false;legacyText.disabled=false;el<HTMLButtonElement>('legacy-cancel').disabled=false;}
+};
+initNotifications(bridge,report);
 void start();
 export {};

@@ -8,7 +8,7 @@ type DocumentRow={id:number;sha256:string;originalName:string;size:number;import
 type Payment={id:number;documentId:number;accountId:number;period:string;amount:number;paidOn:string;reference:string;note:string;createdAt:string;voidedAt:string;voidReason:string;receiptName:string;receiptSize:number};
 type PaymentInput={documentId:number;amount:number;paidOn:string;reference:string;note:string;allowDuplicate:boolean;allowExcess:boolean};
 type Receipt={name:string;mime:string;data:string};
-export type WatchSettings={folder:string;enabled:boolean};
+export type WatchSettings={folder:string;enabled:boolean;intervalSeconds:number};
 export type Report={items:{name:string;status:string;message:string;documentId:number}[];added:number;duplicates:number;failed:number;truncated:boolean};
 export type DocumentService={
  GetDocuments():Promise<DocumentRow[]>;
@@ -25,7 +25,7 @@ export type DocumentService={
  RetryDraftQR(id:number,text:string,status:string,codes:QRInput[]):Promise<void>;
  SetDocumentActive(id:number,active:boolean):Promise<void>;
 };
-export type DesktopService={ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
+export type DesktopService={CleanLegacyProfiles(confirmation:string):Promise<number>;ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;};
 const message=(err:unknown)=>typeof err==='string'?err:err instanceof Error?err.message:'Операция не выполнена';
@@ -197,7 +197,7 @@ function render(){
 export async function refreshDocuments(){
  const svc=getService?.(); if(!svc)return;
  const token=++refreshID;
- try{const [docs,cat,pay]=await Promise.all([svc.GetDocuments(),svc.GetCatalog(),svc.GetPayments()]);if(token!==refreshID)return;documents=docs;catalog=cat;payments=pay;ready=true;render();}
+ try{const [docs,cat,pay]=await Promise.all([svc.GetDocuments(),svc.GetCatalog(),svc.GetPayments()]);if(token!==refreshID)return;documents=docs;catalog=cat;payments=pay;ready=true;render();document.dispatchEvent(new Event("bills-changed"));}
  catch(err){if(token!==refreshID)return;ready=false;render();throw err;}
 }
 function showReport(r:Report){

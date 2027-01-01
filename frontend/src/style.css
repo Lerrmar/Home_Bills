@@ -70,12 +70,9 @@ select,dialog input{font:inherit;color:var(--text);background:var(--card);border
 .danger-button:hover:not(:disabled){filter:brightness(.94);}
 .reset-panel .danger-button{margin-top:14px;}
 .reset-field{margin:16px 0;}
-.connection-state{font-weight:600;margin-top:8px;font-size:13px;color:var(--muted)}
-.connection-state.manual{color:var(--accent)}
-.connection-state.reauth,.connection-state.error{color:var(--danger)}
-.connection-actions{max-width:52%}
-.connection-refresh{margin:0;padding:7px 10px}
-#connections .settings-panel p{overflow-wrap:anywhere}
-@media(max-width:850px){.connection-actions{max-width:100%}}
 
 #watch-path{overflow-wrap:anywhere;margin:10px 0} #watch-status{margin:8px 0} #watch-enabled{width:auto}
+
+.notice-badge{background:var(--accent);color:var(--bg);border-radius:12px;padding:2px 6px;margin-left:4px;font-size:12px}.notice-unread{font-weight:600}.rule-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}.notice-badge[hidden]{display:none}
+
+#notifications .panel-head{flex-wrap:wrap} #rule-account{width:100%;min-width:0} #rule-form input{width:100%;min-width:0} #notice-list .secondary{white-space:normal}

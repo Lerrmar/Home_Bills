@@ -24,6 +24,9 @@ func (s *Service) SaveWatchSettings(p domain.WatchSettings) (domain.WatchSetting
 	if s.repo == nil {
 		return p, errors.New("Локальная база недоступна")
 	}
+	if !p.ValidInterval() {
+		return p, errors.New("Выберите интервал 30, 60, 300 или 900 секунд")
+	}
 	if p.Folder != "" {
 		p.Folder = filepath.Clean(p.Folder)
 	}

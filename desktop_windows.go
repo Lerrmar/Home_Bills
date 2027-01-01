@@ -11,6 +11,7 @@ import (
 	"github.com/Lerrmar/Home_Bills/internal/app"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/importer"
+	"github.com/Lerrmar/Home_Bills/internal/legacyprofiles"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -167,5 +168,10 @@ func (d *Desktop) ChooseWatchFolder() (domain.WatchSettings, error) {
 	if path == "" {
 		return current, nil
 	}
-	return d.svc.SaveWatchSettings(domain.WatchSettings{Folder: path, Enabled: true})
+	return d.svc.SaveWatchSettings(domain.WatchSettings{Folder: path, Enabled: true, IntervalSeconds: current.IntervalSeconds})
+}
+
+// CleanLegacyProfiles only targets the four retired isolated Home Bills profiles.
+func (d *Desktop) CleanLegacyProfiles(confirmation string) (int, error) {
+	return legacyprofiles.Clean(confirmation)
 }

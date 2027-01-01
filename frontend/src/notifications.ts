@@ -1,0 +1,85 @@
+import type {CatalogService} from './catalog.js';
+type Rule={accountId:number;expectedDay:number;paymentDay:number;leadDays:number;startPeriod:string};
+type Notice={key:string;kind:'new'|'review'|'missing'|'due';detail:string;period:string;createdAt:string;readAt:string;resolvedAt:string};
+type State={items:Notice[];rules:Rule[]};
+export type NotificationService=CatalogService & {GetNotifications():Promise<State>;SaveReminderRule(r:Rule):Promise<void>;ReadNotification(key:string):Promise<void>};
+const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
+let service:()=>NotificationService|undefined;
+let report:(message:string,type?:string)=>void;
+let data:State={items:[],rules:[]}, loading=false,again=false,dirty=false,mutating=false,limit=100,ready=false;
+export const notificationsBusy=()=>mutating;
+const labels={new:'Новая квитанция',review:'Требуется проверка',missing:'Нет квитанции',due:'Напоминание об оплате'};
+function make<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;return n;}
+function render(){
+ const count=data.items.filter(n=>!n.readAt&&!n.resolvedAt).length;
+ const badge=el('notice-badge');badge.textContent=String(count);badge.hidden=count===0;
+ el('notice-summary').textContent=count+' непрочитанных · '+data.items.filter(n=>!n.resolvedAt).length+' активных';
+ el<HTMLButtonElement>('notice-read-all').disabled=!ready||mutating||count===0;
+ const list=el('notice-list');list.replaceChildren();
+ const unread=el<HTMLInputElement>('notice-unread').checked,history=el<HTMLInputElement>('notice-history').checked;
+ const shown=data.items.filter(n=>(!n.resolvedAt||history)&&(!unread||(!n.readAt&&!n.resolvedAt)||Boolean(n.resolvedAt&&history)));
+ if(!shown.length)list.append(make('p',ready?'Нет уведомлений по выбранному фильтру.':'Загрузка уведомлений…','list-empty'));
+ for(const n of shown.slice(0,limit)){
+  const row=make('div','','catalog-row'),info=make('div','','row-info'),actions=make('div','','row-actions');
+  info.append(make('strong',labels[n.kind]+(n.resolvedAt?' · устранено':''),!n.readAt&&!n.resolvedAt?'notice-unread':''),make('div',n.detail,'row-detail'),make('div',[n.period,new Date(n.createdAt).toLocaleDateString('ru-RU'),n.readAt?'Прочитано':''].filter(Boolean).join(' · '),'muted'));
+  if(!n.readAt&&!n.resolvedAt){const b=make('button','Прочитано','secondary');b.disabled=mutating;b.onclick=()=>void mark(n.key);actions.append(b);}
+  if(!n.resolvedAt){const b=make('button',n.kind==='due'?'К оплате':n.kind==='missing'?'К счетам':'К квитанциям','secondary');b.onclick=()=>document.querySelector<HTMLButtonElement>('.nav[data-page='+ (n.kind==='due'?'overview':n.kind==='missing'?'catalog':'documents')+']')?.click();actions.append(b);}
+  row.append(info,actions);list.append(row);
+ }
+ if(shown.length>limit){const b=make('button','Показать ещё','secondary');b.onclick=()=>{limit+=100;render();};list.append(b);}
+}
+function renderRule(){
+ const id=Number(el<HTMLSelectElement>('rule-account').value);
+ const r=data.rules.find(r=>r.accountId===id);
+ el<HTMLInputElement>('rule-expected').value=String(r?.expectedDay??0);el<HTMLInputElement>('rule-payment').value=String(r?.paymentDay??0);el<HTMLInputElement>('rule-lead').value=String(r?.leadDays??3);
+ el('rule-start').textContent=!id?'Добавьте действующий лицевой счёт.':r?.startPeriod&&(r.expectedDay||r.paymentDay)?'Отслеживание начиная с периода '+r.startPeriod:'Начинается с предыдущего расчётного месяца.';
+ dirty=false;
+ controls();
+}
+function controls(){
+ const disabled=!ready||mutating||!el<HTMLSelectElement>('rule-account').value;
+ for(const id of ['rule-expected','rule-payment','rule-lead'])el<HTMLInputElement>(id).disabled=disabled;
+ el<HTMLButtonElement>('rule-save').disabled=disabled;
+ el<HTMLSelectElement>('rule-account').disabled=!ready||mutating;
+}
+async function refreshRules(){
+ const svc=service();if(!svc)return;
+ const cat=await svc.GetCatalog(),select=el<HTMLSelectElement>('rule-account'),chosen=select.value;
+ const accounts=cat.accounts.filter(a=>a.active&&cat.providers.some(p=>p.id===a.providerId&&p.active)&&cat.properties.some(p=>p.id===a.propertyId&&p.active));
+ select.replaceChildren();
+ for(const a of accounts){const opt=make('option',[cat.providers.find(p=>p.id===a.providerId)?.name,cat.properties.find(p=>p.id===a.propertyId)?.name,'ЛС '+a.number,a.namespace,a.label].filter(Boolean).join(' · '));opt.value=String(a.id);select.append(opt);}
+ if(accounts.some(a=>String(a.id)===chosen))select.value=chosen;
+ if(!dirty||select.value!==chosen)renderRule();else controls();
+}
+export async function refreshNotifications(){
+ if(!service?.())return;
+ if(loading||mutating){again=true;return;}
+ loading=true;
+ try{data=await service()!.GetNotifications();ready=true;render();if(!el('notifications').hidden)await refreshRules();}
+ catch{el('notice-summary').textContent='Не удалось обновить уведомления. Повторите проверку.';}
+ finally{loading=false;if(again&&!mutating){again=false;void refreshNotifications();}}
+}
+async function mark(key:string){
+ if(mutating||!service())return;
+ mutating=true;render();controls();
+ try{await service()!.ReadNotification(key);}
+ catch{report('Не удалось сохранить отметку','error');}
+ finally{mutating=false;controls();await refreshNotifications();}
+}
+export function initNotifications(get:()=>NotificationService|undefined,notify:(message:string,type?:string)=>void){
+ service=get;report=notify;
+ el('notice-unread').onchange=el('notice-history').onchange=()=>{limit=100;render();};
+ el('notice-refresh').onclick=()=>void refreshNotifications();el('notice-read-all').onclick=()=>void mark('');
+ el('rule-account').onchange=()=>renderRule();
+ for(const id of ['rule-expected','rule-payment','rule-lead'])el(id).oninput=()=>{dirty=true;};
+ el<HTMLFormElement>('rule-form').onsubmit=async e=>{
+  e.preventDefault();if(mutating||!service())return;
+  const r={accountId:Number(el<HTMLSelectElement>('rule-account').value),expectedDay:Number(el<HTMLInputElement>('rule-expected').value),paymentDay:Number(el<HTMLInputElement>('rule-payment').value),leadDays:Number(el<HTMLInputElement>('rule-lead').value),startPeriod:''};
+  mutating=true;controls();
+  try{await service()!.SaveReminderRule(r);dirty=false;report('Сроки сохранены.','success');}
+  catch(err){report(typeof err==='string'?err:'Не удалось сохранить сроки','error');}
+  finally{mutating=false;controls();await refreshNotifications();}
+ };
+ document.addEventListener('bills-changed',()=>void refreshNotifications());
+ render();controls();
+}

@@ -12,6 +12,9 @@ import (
 )
 
 type repository interface {
+	RefreshNotifications(context.Context, time.Time) (domain.NotificationState, error)
+	SaveReminderRule(context.Context, domain.ReminderRule, time.Time) error
+	ReadNotification(context.Context, string, time.Time) error
 	Reset(context.Context) error
 	WatchSettings(context.Context) (domain.WatchSettings, error)
 	SaveWatchSettings(context.Context, domain.WatchSettings) error

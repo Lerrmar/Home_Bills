@@ -17,7 +17,7 @@ func TestWatchPersistentDedupAndDelete(t *testing.T) {
 		t.Fatal(e)
 	}
 	data := demoPDF("synthetic folder import")
-	setting := domain.WatchSettings{Folder: t.TempDir(), Enabled: true}
+	setting := domain.WatchSettings{Folder: t.TempDir(), Enabled: true, IntervalSeconds: 300}
 	if e = s.SaveWatchSettings(ctx, setting); e != nil {
 		t.Fatal(e)
 	}

@@ -7,11 +7,11 @@ import (
 
 func (s *Store) WatchSettings(ctx context.Context) (domain.WatchSettings, error) {
 	var p domain.WatchSettings
-	err := s.db.QueryRowContext(ctx, "SELECT folder,enabled FROM folder_watch WHERE id=1").Scan(&p.Folder, &p.Enabled)
+	err := s.db.QueryRowContext(ctx, "SELECT folder,enabled,interval_seconds FROM folder_watch WHERE id=1").Scan(&p.Folder, &p.Enabled, &p.IntervalSeconds)
 	return p, err
 }
 func (s *Store) SaveWatchSettings(ctx context.Context, p domain.WatchSettings) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE folder_watch SET folder=?,enabled=? WHERE id=1", p.Folder, p.Enabled)
+	_, err := s.db.ExecContext(ctx, "UPDATE folder_watch SET folder=?,enabled=?,interval_seconds=? WHERE id=1", p.Folder, p.Enabled, p.IntervalSeconds)
 	return err
 }
 func (s *Store) ImportWatchedDocument(ctx context.Context, name string, data []byte) (int64, bool, error) {

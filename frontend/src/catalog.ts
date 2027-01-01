@@ -94,7 +94,7 @@ function render(){
  const providers=group.providers.filter(p=>p.active||archiveVisible());
  const accounts=group.accounts.filter(a=>(effective(a)||archiveVisible())&&(!filter.value||String(a.propertyId)===filter.value));
  for(const p of props)propList.append(row(p.name,[p.address,...(p.aliases?.filter(a=>a!==p.address).map(a=>'Другой адрес: '+a)??[]),p.area===null?'':p.area.toLocaleString('ru-RU')+' м²',group.accounts.filter(a=>a.propertyId===p.id&&effective(a)).length+' действующих ЛС'],p.active,'property',p));
- for(const p of providers)providerList.append(row(p.name,[p.website,group.accounts.filter(a=>a.providerId===p.id&&effective(a)).length+' действующих ЛС'],p.active,'provider',p));
+ for(const p of providers)providerList.append(row(p.name,[group.accounts.filter(a=>a.providerId===p.id&&effective(a)).length+' действующих ЛС'],p.active,'provider',p));
  for(const a of accounts)accountList.append(row(a.number+(a.label?' · '+a.label:''),[propertyBy(a.propertyId)?.name??'Объект недоступен',providerBy(a.providerId)?.name??'Поставщик недоступен',a.namespace],effective(a),'account',a,a.active?'Родитель в архиве':'В архиве'));
  if(!props.length)empty(propList,'Добавьте первый объект недвижимости.');
  if(!providers.length)empty(providerList,'Нет действующих поставщиков.');
@@ -136,7 +136,6 @@ function openEditor(kind:Kind,existing?:Entry){
  }else if(kind==='provider'){
   const p=entry as Provider;
   field('name','Название',p.name,true,'text',120);
-  field('website','Сайт (HTTPS, необязательно)',p.website,false,'url',500);
  }else{
   const a=entry as Account;
   choice('propertyId','Объект недвижимости',data.properties,a.propertyId);
@@ -155,7 +154,7 @@ async function persist(kind:Kind,entry:Entry){
 }
 export async function refreshCatalog(){
  const svc=bridge();if(!svc)throw new Error('Локальное приложение недоступно');
- data=await svc.GetCatalog();render();
+ data=await svc.GetCatalog();render();document.dispatchEvent(new Event("bills-changed"));
 }
 function confirmArchive(message:string):Promise<boolean>{
  const d=el<HTMLDialogElement>('archive-dialog');
@@ -201,7 +200,7 @@ form.addEventListener('submit',async e=>{
  const f=new FormData(form);const str=(key:string)=>String(f.get(key)??'');
  let next:Entry;
  if(kind==='property')next={...entry as Property,name:str('name'),address:str('address'),area:str('area')===''?null:Number(str('area'))};
- else if(kind==='provider')next={...entry as Provider,name:str('name'),website:str('website')};
+ else if(kind==='provider')next={...entry as Provider,name:str('name'),website:(entry as Provider).website};
  else next={...entry as Account,propertyId:Number(str('propertyId')),providerId:Number(str('providerId')),number:str('number'),namespace:str('namespace'),label:str('label')};
  saving=true;el('editor-error').hidden=true;el<HTMLButtonElement>('save-edit').disabled=true;el<HTMLButtonElement>('cancel-edit').disabled=true;render();
  try{await persist(kind,next);}
