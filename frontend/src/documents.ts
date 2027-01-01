@@ -379,7 +379,11 @@ async function retryDrafts(){
  if(busy||!ready)return;
  const ids=documents.filter(d=>d.active&&!d.confirmed).map(d=>d.id);if(!ids.length)return;
  if(!await confirmDocAction('Распределить черновики заново?','Программа повторно распознает все неподтверждённые PDF, дополнит недостающие связи и запомнит адрес ранее выбранного объекта. При расхождениях оставит документ на проверку. Подтверждённые документы и платежи не изменятся.','Распределить'))return;
- await recognizeBatch(ids,true);
+ busy=true;render();
+ try{
+  const result=await recognizeIDs(ids,true);
+  try{const note=await getService()!.FinishWatchNames();if(note)reportStatus('Распознано: '+(ids.length-result.failed)+' · привязано: '+result.routed+note+(result.failed?' · ошибки сохранения: '+result.failed:''),result.failed?'error':'success');}catch{/* Next normal folder scan retries renaming. */}
+ }catch(err){reportStatus(message(err),'error');}finally{busy=false;render();}
 }
 async function deleteDocument(d:DocumentRow){
  if(busy||!ready||d.active)return;

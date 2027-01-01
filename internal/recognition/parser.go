@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const money = `(-?[0-9]+(?: [0-9]{3})*[,.][0-9]{2})`
@@ -54,12 +55,69 @@ func amount(text, pattern string) *int64 {
 		return sign + strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:]
 	}))
 }
+
+// A dash in the supported Resident ID total is not an arbitrary missing value.
+// Require a consistent printed total, plus a nonpositive current charge or an
+// explicitly printed credit covering the charge. Routing still requires an
+// independent, matching payment QR, including Sum=0; a dash alone is not enough.
+var residentTotalLine = regexp.MustCompile(`(?m)^ *всего к оплате *:?[ ]*([^\n]*)$`)
+var residentRubles = regexp.MustCompile(`^(-?[0-9]+(?: [0-9]{3})*) *р\.? *([0-9]{2}) *к\.?$`)
+var residentCreditLine = regexp.MustCompile(`(?m)^ *переплата на ([0-9]{2}\.[0-9]{2}\.[0-9]{4}) *: *([^\n]*)$`)
+var residentDecimal = regexp.MustCompile("^" + money + "$")
+
+func residentMoney(s string) *int64 {
+	s = strings.TrimSpace(s)
+	if m := residentRubles.FindStringSubmatch(s); m != nil {
+		return cents(m[1] + "." + m[2])
+	}
+	// Explicit numeric zero is also used in some exports.
+	if residentDecimal.MatchString(s) {
+		return cents(s)
+	}
+	return nil
+}
+func residentCredit(header, period string) *int64 {
+	var credit *int64
+	for _, m := range residentCreditLine.FindAllStringSubmatch(header, -1) {
+		date, e := time.Parse("02.01.2006", m[1])
+		if e != nil || date.Format("2006-01") != period {
+			return nil
+		}
+		v := residentMoney(m[2])
+		if v == nil || *v < 0 || (credit != nil && *credit != *v) {
+			return nil
+		}
+		credit = v
+	}
+	return credit
+}
+func residentPayable(header, period string, accrued *int64) *int64 {
+	var result *int64
+	for _, m := range residentTotalLine.FindAllStringSubmatch(header, -1) {
+		value := strings.TrimSpace(m[1])
+		v := residentMoney(value)
+		if value == "-" || value == "–" || value == "—" {
+			credit := residentCredit(header, period)
+			if period == "" || accrued == nil || (*accrued > 0 && (credit == nil || *credit < *accrued)) {
+				return nil
+			}
+			zero := int64(0)
+			v = &zero
+		}
+		if v == nil || (result != nil && *result != *v) {
+			return nil
+		}
+		result = v
+	}
+	return result
+}
+
 func Parse(text string) domain.Recognition {
 	r := domain.Recognition{Status: "manual"}
 	if len(text) > 2000000 {
 		return r
 	}
-	t := strings.NewReplacer("ё", "е", "\u00a0", " ", "\u202f", " ", "\r", "").Replace(strings.ToLower(text))
+	t := strings.NewReplacer("ё", "е", "\u00a0", " ", "\u202f", " ", "\r", "", "−", "-").Replace(strings.ToLower(text))
 	// Normalize horizontal spacing, preserving line boundaries for label matching.
 	t = regexp.MustCompile(`[\t ]+`).ReplaceAllString(t, " ")
 	lines := strings.Split(t, "\n")
@@ -86,8 +144,6 @@ func Parse(text string) domain.Recognition {
 		r.Account = unique(header, `л/с +([0-9]+)`, first)
 		periodText = unique(header, `начислено за +([^\n]+)`, first)
 		r.Accrued = amount(header, `начислено за +[а-я]+ +[0-9]{4} +`+money)
-		v := unique(header, `всего к оплате *:? +(-?[0-9]+(?: [0-9]{3})*) *р\.? *([0-9]{2}) *к`, func(m []string) string { return m[1] + "." + m[2] })
-		r.Amount = cents(v)
 	case "epd47":
 		r.Account = unique(header, `счет на оплату по лс +([0-9]+)`, first)
 		periodText = unique(header, `счет на оплату по лс +[0-9]+ +([^\n]+)`, first)
@@ -130,6 +186,9 @@ func Parse(text string) domain.Recognition {
 				r.Period = p
 			}
 		}
+	}
+	if r.Provider == "residentid" {
+		r.Amount = residentPayable(header, r.Period, r.Accrued)
 	}
 	if r.Account != "" && r.Period != "" && r.Amount != nil {
 		r.Status = "recognized"

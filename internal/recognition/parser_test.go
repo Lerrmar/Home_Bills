@@ -36,3 +36,43 @@ func TestUnknownConflictAndZero(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestResidentZeroAndSignedAccrual(t *testing.T) {
+	// Synthetic amounts, structure from the supported layout only.
+	for _, c := range []struct {
+		name, rows   string
+		due, accrued int64
+	}{
+		{"negative correction", "Начислено за Январь 2026 -125,50\nВсего к оплате -", 0, -12550},
+		{"covered by credit", "Начислено за Февраль 2026 80,20\nПереплата на 28.02.2026: 125р 50к\nВсего к оплате -", 0, 8020},
+		{"partial credit", "Начислено за Март 2026 90,10\nПереплата на 31.03.2026: 45р 30к\nВсего к оплате 44р 80к", 4480, 9010},
+		{"normal", "Начислено за Июнь 2026 91,00\nВсего к оплате 91р 00к", 9100, 9100},
+		{"unicode correction", "Начислено за Сентябрь 2026 −30,10\nВсего к оплате —", 0, -3010},
+		{"explicit zero", "Начислено за Октябрь 2026 0,00\nВсего к оплате 0р 00к", 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := Parse("Resident ID\nЛ/с 00099\n" + c.rows)
+			if r.Status != "recognized" || r.Amount == nil || *r.Amount != c.due || r.Accrued == nil || *r.Accrued != c.accrued {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+func TestResidentDashDoesNotInventZero(t *testing.T) {
+	base := "Resident ID\nЛ/с 00099\n"
+	for _, text := range []string{
+		"Начислено за Январь 2026 100,00\nВсего к оплате -",
+		"Начислено за Январь 2026 100,00\nПереплата на 31.12.2025: 120р 00к\nВсего к оплате -",
+		"Начислено за Январь 2026 100,00\nПереплата на 31.01.2026: 99р 99к\nВсего к оплате -",
+		"Начислено за Январь 2026 100,00\nПереплата на 31.01.2026: 100р 00к\nПереплата на 31.01.2026: 1р 00к\nВсего к оплате -",
+		"Начислено за Январь 2026 -1,00\nВсего к оплате",
+		"Начислено за Январь 2026 -1,00\nВсего к оплате -\nВсего к оплате 5р 00к",
+		"Начислено за Январь 2026 -1,00\nВсего к оплате - неизвестно",
+		"Начислено за Январь 2026 -1,00",
+	} {
+		r := Parse(base + text)
+		if r.Amount != nil || r.Status == "recognized" {
+			t.Fatalf("invented amount for %q", text)
+		}
+	}
+}

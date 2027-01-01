@@ -3,10 +3,13 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"github.com/Lerrmar/Home_Bills/internal/analytics"
 	"github.com/Lerrmar/Home_Bills/internal/domain"
 	"github.com/Lerrmar/Home_Bills/internal/paymentqr"
 	"github.com/Lerrmar/Home_Bills/internal/recognition"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -238,5 +241,121 @@ func TestRecognizeBundleRollback(t *testing.T) {
 	meters, err = s.MeterDocuments(ctx)
 	if err != nil || len(meters) != 1 || len(meters[0].Readings) != 1 || meters[0].Readings[0].Previous != "2" {
 		t.Fatal("readings not committed", err)
+	}
+}
+
+func TestResidentZeroRetryAndFinancialInvariants(t *testing.T) {
+	ctx := context.Background()
+	s, e := Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	address := "г. Примерск, ул. Тестовая, д. 20, кв. 8"
+	p, e := s.SaveProperty(ctx, domain.Property{Name: "Synthetic", Address: address, Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := s.SaveAccount(ctx, domain.Account{PropertyID: p, ProviderID: 1, Number: "00099", Active: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.SaveReminderRule(ctx, domain.ReminderRule{AccountID: a, ExpectedDay: 10, PaymentDay: 15}, at("2026-02-01")); e != nil {
+		t.Fatal(e)
+	}
+	for _, v := range []struct {
+		month, text  string
+		accrued, due int64
+	}{
+		{"01", "Начислено за Январь 2026 -125,50\nВсего к оплате -", -12550, 0},
+		{"02", "Начислено за Февраль 2026 80,20\nПереплата на 28.02.2026: 125р 50к\nВсего к оплате -", 8020, 0},
+		{"03", "Начислено за Март 2026 90,10\nПереплата на 31.03.2026: 45р 30к\nВсего к оплате 44р 80к", 9010, 4480},
+		{"06", "Начислено за Июнь 2026 91,00\nВсего к оплате 91р 00к", 9100, 9100},
+		{"09", "Начислено за Сентябрь 2026 -30,10\nВсего к оплате -", -3010, 0},
+	} {
+		id, _, e := s.ImportWatchedDocument(ctx, "download.pdf", demoPDF(v.month))
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := recognition.Parse("Resident ID\nЛ/с 00099\n" + v.text)
+		qr := []domain.QRInput{{Page: 1, Text: fmt.Sprintf("ST00012|Name=Resident ID|PersAcc=00099|PaymPeriod=%s2026|Sum=%d|PersonalAcc=00000000000000000000|BIC=000000000|PayeeINN=0000000000", v.month, v.due)}}
+		if v.due == 0 {
+			// Old parser recognized the accrual but left textual payable nil.
+			old := r
+			old.Amount = nil
+			old.Status = "partial"
+			if e = s.RecognizeAndRoute(ctx, id, old, paymentqr.Analyze(old, "scanned", qr), address); e != nil {
+				t.Fatal(e)
+			}
+			docs, e := s.Documents(ctx)
+			if e != nil || docs[0].Confirmed {
+				t.Fatal("old draft not reproduced", e)
+			}
+			names, e := s.WatchedNames(ctx)
+			if e != nil || !strings.HasPrefix(names[docs[0].SHA256], "На проверку") {
+				t.Fatal("missing review name", e)
+			}
+			if e = s.RetryDraftRouting(ctx, id, r, paymentqr.Analyze(r, "scanned", qr), address); e != nil {
+				t.Fatal(e)
+			}
+		} else if e = s.RecognizeAndRoute(ctx, id, r, paymentqr.Analyze(r, "scanned", qr), address); e != nil {
+			t.Fatal(e)
+		}
+		docs, e := s.Documents(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		d := docs[0]
+		if !d.Confirmed || d.Amount == nil || *d.Amount != v.due || d.Accrued == nil || *d.Accrued != v.accrued || d.AccountID == nil || *d.AccountID != a {
+			t.Fatal("wrong routing", v.month)
+		}
+		names, e := s.WatchedNames(ctx)
+		if e != nil || strings.HasPrefix(names[d.SHA256], "На проверку") || !strings.Contains(names[d.SHA256], "Synthetic — Resident ID") {
+			t.Fatal("wrong final name", e)
+		}
+	}
+	report, e := s.Analytics(ctx, analytics.Filter{From: "2026-01", To: "2026-09"})
+	if e != nil || report.Total.Accrued == nil || *report.Total.Accrued != 10570 || report.Total.NegativeAccrued != -15560 || report.Total.Paid != 0 || report.Total.Known != 5 {
+		t.Fatal("incorrect totals", report.Total, e)
+	}
+	notices, e := s.RefreshNotifications(ctx, at("2026-10-20"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	due := 0
+	for _, n := range notices.Items {
+		if n.ResolvedAt != "" {
+			continue
+		}
+		if n.Kind == "review" {
+			t.Fatal("resolved draft still needs review")
+		}
+		if n.Kind == "due" {
+			due++
+			if n.Period != "2026-03" && n.Period != "2026-06" {
+				t.Fatal("zero payable reminder", n.Period)
+			}
+		}
+	}
+	if due != 2 {
+		t.Fatal("positive reminders missing", due)
+	}
+	payments, e := s.Payments(ctx)
+	if e != nil || len(payments) != 0 {
+		t.Fatal("invented payment", e)
+	}
+	// A conflicting QR must still keep the review label.
+	id, _, e := s.ImportWatchedDocument(ctx, "conflict.pdf", demoPDF("conflict"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := recognition.Parse("Resident ID\nЛ/с 00099\nНачислено за Октябрь 2026 -2,00\nВсего к оплате -")
+	q := paymentqr.Analyze(r, "scanned", []domain.QRInput{{Page: 1, Text: "ST00012|Name=Resident ID|PersAcc=00099|PaymPeriod=102026|Sum=100|PersonalAcc=00000000000000000000|BIC=000000000|PayeeINN=0000000000"}})
+	if e = s.RecognizeAndRoute(ctx, id, r, q, address); e != nil {
+		t.Fatal(e)
+	}
+	docs, e := s.Documents(ctx)
+	if e != nil || docs[0].Confirmed || len(docs[0].QR.Warnings) == 0 {
+		t.Fatal("conflict was confirmed", e)
 	}
 }
