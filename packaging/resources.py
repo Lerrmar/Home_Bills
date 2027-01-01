@@ -2,7 +2,7 @@
 import struct as s, pathlib, re
 root=pathlib.Path(__file__).resolve().parents[1]
 p=lambda f,*v:s.pack('<'+f,*v)
-version=re.search(r'const Version = "([0-9.]+)"',(root/'internal/domain/preferences.go').read_text())[1]
+version=re.search(r'const Version = "([0-9.]+)"',(root/'internal/domain/preferences.go').read_text(encoding="utf-8"))[1]
 nums=[int(x) for x in version.split('.')]+[0]
 def align(b): return b+b'\0'*(-len(b)%4)
 def block(key,value=b'',children=b'',text=False):
