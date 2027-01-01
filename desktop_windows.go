@@ -13,6 +13,7 @@ import (
 	"github.com/Lerrmar/Home_Bills/internal/importer"
 	"github.com/Lerrmar/Home_Bills/internal/legacyprofiles"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"golang.org/x/sys/windows"
 )
 
 type Desktop struct {
@@ -60,7 +61,7 @@ func (d *Desktop) ExportPDF(id int64) (bool, error) {
 	if err != nil {
 		return false, errors.New("Не удалось прочитать оригинал")
 	}
-	path, err := runtime.SaveFileDialog(d.ctx, runtime.SaveDialogOptions{Title: "Сохранить оригинал PDF", DefaultFilename: "HomeBills.pdf", Filters: pdfFilters})
+	path, err := runtime.SaveFileDialog(d.ctx, runtime.SaveDialogOptions{Title: "Сохранить оригинал PDF", DefaultFilename: d.svc.DocumentExportName(id), Filters: pdfFilters})
 	if err != nil {
 		return false, errors.New("Не удалось открыть диалог сохранения")
 	}
@@ -175,4 +176,21 @@ func (d *Desktop) ChooseWatchFolder() (domain.WatchSettings, error) {
 // CleanLegacyProfiles only targets the four retired isolated Home Bills profiles.
 func (d *Desktop) CleanLegacyProfiles(confirmation string) (int, error) {
 	return legacyprofiles.Clean(confirmation)
+}
+
+// OpenWatchFolder opens only the directory previously selected in settings.
+func (d *Desktop) OpenWatchFolder() error {
+	p, e := d.svc.GetWatchSettings()
+	if e != nil || importer.WatchDirectory(p.Folder) != nil {
+		return errors.New("Выбранная локальная папка недоступна. Проверьте настройки автоимпорта")
+	}
+	verb, _ := windows.UTF16PtrFromString("open")
+	folder, e := windows.UTF16PtrFromString(p.Folder)
+	if e != nil {
+		return errors.New("Некорректный путь папки")
+	}
+	if e = windows.ShellExecute(0, verb, folder, nil, nil, windows.SW_SHOWNORMAL); e != nil {
+		return errors.New("Не удалось открыть папку в Проводнике")
+	}
+	return nil
 }

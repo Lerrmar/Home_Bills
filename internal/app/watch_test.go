@@ -45,6 +45,12 @@ func TestFinishWatchNamesAfterRecognition(t *testing.T) {
 		t.Fatal(e)
 	}
 	d := docs[0]
+	if name := svc.DocumentExportName(d.ID); name != "На проверку — "+d.SHA256[:12]+".pdf" {
+		t.Fatalf("draft export name: %q", name)
+	}
+	if name := svc.DocumentExportName(999999); name != "HomeBills.pdf" {
+		t.Fatalf("unknown export name: %q", name)
+	}
 	if note, e := svc.FinishWatchNames(); e != nil || note != "" {
 		t.Fatal(note, e)
 	}
@@ -59,6 +65,9 @@ func TestFinishWatchNamesAfterRecognition(t *testing.T) {
 	amount := int64(100)
 	if e = db.LinkDocument(ctx, domain.DocumentLink{ID: d.ID, PropertyID: &p, AccountID: &a, Period: "2026-11", Amount: &amount, Confirmed: true}); e != nil {
 		t.Fatal(e)
+	}
+	if name := svc.DocumentExportName(d.ID); name != "11.2026 — Квартира — Resident ID.pdf" {
+		t.Fatalf("confirmed export name: %q", name)
 	}
 	if note, e := svc.FinishWatchNames(); e != nil || !strings.Contains(note, "переименовано: 1") {
 		t.Fatal(note, e)

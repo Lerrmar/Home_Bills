@@ -334,3 +334,44 @@ func renderPaymentQR(d domain.Document, number, code string) (string, error) {
 	}
 	return result, nil
 }
+
+// DocumentExportName derives the suggested basename exclusively from the
+// consistent catalogue snapshot, using the same sanitisation as autoimport.
+func (s *Service) DocumentExportName(id int64) string {
+	snap, err := s.GetBillingSnapshot()
+	if err != nil {
+		return "HomeBills.pdf"
+	}
+	for _, d := range snap.Documents {
+		if d.ID != id {
+			continue
+		}
+		var property, provider string
+		if d.AccountID != nil {
+			for _, a := range snap.Catalog.Accounts {
+				if a.ID != *d.AccountID {
+					continue
+				}
+				for _, p := range snap.Catalog.Properties {
+					if p.ID == a.PropertyID {
+						property = p.Name
+						break
+					}
+				}
+				for _, v := range snap.Catalog.Providers {
+					if v.ID == a.ProviderID {
+						provider = v.Name
+						break
+					}
+				}
+				break
+			}
+		}
+		name := importer.WatchName(d.Period, property, provider, d.SHA256, d.Confirmed)
+		if name != "" {
+			return name + ".pdf"
+		}
+		break
+	}
+	return "HomeBills.pdf"
+}

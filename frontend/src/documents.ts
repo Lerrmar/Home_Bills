@@ -1,3 +1,5 @@
+import {archiveFilter,archiveStatus,coverage,normalize,validPeriod,type ArchiveEntry} from './archive-model.js';
+import {readUI,writeUI,restoreFields,saveFields,resetUI} from './ui-state.js';
 import type {NoticeTarget} from './notifications.js';
 import {extractPDF,type QRInput} from './extract.js';
 import {refreshCatalog,type Catalog,type CatalogService} from './catalog.js';
@@ -32,7 +34,7 @@ export type DocumentService={
  SetDocumentActive(id:number,active:boolean):Promise<void>;
 };
 export type BackgroundSettings={tray:boolean;autostart:boolean;notifications:boolean;backup:boolean;status:string;trayAvailable:boolean};
-export type DesktopService={GetBackgroundSettings():Promise<BackgroundSettings>;SaveBackgroundSettings(p:BackgroundSettings):Promise<BackgroundSettings>;ExportAnalytics(f:import("./analytics.js").Filter):Promise<boolean>;SaveBackup():Promise<boolean>;RestoreBackup(confirmation:string):Promise<string>;CleanLegacyProfiles(confirmation:string):Promise<number>;ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
+export type DesktopService={GetBackgroundSettings():Promise<BackgroundSettings>;SaveBackgroundSettings(p:BackgroundSettings):Promise<BackgroundSettings>;ExportAnalytics(f:import("./analytics.js").Filter):Promise<boolean>;SaveBackup():Promise<boolean>;RestoreBackup(confirmation:string):Promise<string>;CleanLegacyProfiles(confirmation:string):Promise<number>;OpenWatchFolder():Promise<void>;ChooseWatchFolder():Promise<WatchSettings>;ChoosePDFs():Promise<Report>;ChooseFolder():Promise<Report>;ExportPDF(id:number):Promise<boolean>;ChooseReceipt(id:number):Promise<boolean>;ExportReceipt(id:number):Promise<boolean>};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n;};
 const message=(err:unknown)=>typeof err==='string'?err:err instanceof Error?err.message:'Операция не выполнена';
@@ -49,7 +51,22 @@ const paymentDialog=el<HTMLDialogElement>('payment-dialog'),voidDialog=el<HTMLDi
 const receiptImage=el<HTMLImageElement>('receipt-image');
 let catalog:Catalog={properties:[],providers:[],accounts:[]};
 let ready=false,busy=false,refreshID=0,dirty=true,catalogEpoch=0;
-let archivePage=0,paymentPage=0;
+let archivePage=0,paymentPage=0,annualPage=0;
+let annualScope:{accountId:number;period:string}|null=null;
+let archiveEntries:ArchiveEntry[]=[];
+let restorePending=true;
+const archiveFields=['document-filter','document-provider','document-account','document-year','document-month','document-status','document-sort','hidden-docs','unlinked-only'] as const;
+const annualFields=['annual-year','annual-property','annual-provider','annual-archived'] as const;
+const savedFields=[...archiveFields,...annualFields,'overview-property','overview-provider','payment-property','payment-provider','payment-period-filter','payment-show-void'] as const;
+const val=(id:string)=>el<HTMLInputElement|HTMLSelectElement>(id).value;
+const check=(id:string)=>el<HTMLInputElement>(id).checked;
+const currentMonth=()=>{const t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0');};
+const months=['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
+function resetArchiveFilters(){
+ for(const id of archiveFields){const n=el<HTMLInputElement|HTMLSelectElement>(id);if(n instanceof HTMLInputElement&&n.type==='checkbox')n.checked=false;else if(n instanceof HTMLSelectElement)n.selectedIndex=0;else n.value='';}
+ el<HTMLInputElement>('document-search').value='';archivePage=0;archiveTarget=null;annualScope=null;saveFields(archiveFields);
+}
+
 let overviewTarget:Extract<NoticeTarget,{page:'overview'}>|null=null;
 let archiveTarget:Extract<NoticeTarget,{page:'documents'}>|null=null;
 let modelRevision=0,lastOverview='',renderedBusy=false;
@@ -77,7 +94,7 @@ function preserveRows(root:HTMLElement,fn:()=>void){
 export function clearOverviewTarget(){overviewTarget=null;lastOverview='';}
 export function setNoticeTarget(target:NoticeTarget){
  if(target.page==='overview'){overviewTarget=target;lastOverview='';renderOverview();}
- else{archiveTarget=target;archivePage=0;renderArchive();}
+ else{annualScope=null;archiveTarget=target;archivePage=0;renderArchive();}
 }
 const pageSize=100;
 const docsByID=new Map<number,DocumentRow>();
@@ -95,6 +112,12 @@ function reindex(){
  for(const v of catalog.providers){providersByID.set(v.id,v);providersByCode.set(v.code,v);}
  for(const d of documents){docsByID.set(d.id,d);if(d.active&&d.accountId!==null&&d.period){const k=key(d.accountId,d.period);let items=docsByKey.get(k);if(!items){items=[];docsByKey.set(k,items);}items.push(d);}}
  for(const p of payments)if(!p.voidedAt){const k=key(p.accountId,p.period);paidByKey.set(k,(paidByKey.get(k)??0)+p.amount);}
+ archiveEntries=documents.map(d=>{
+  const a=account(d.accountId),p=prop(d.propertyId),v=provider(effectiveProvider(d)),r=draft(d);
+  const period=d.period||r.period||'';
+  return {id:d.id,accountId:d.accountId,propertyId:d.propertyId,providerId:v?.id??null,period:validPeriod(period)?period:'',linkedPeriod:d.period,active:d.active,chosen:chosenDocument(d),confirmed:d.confirmed,amount:d.amount,accrued:d.confirmed?d.accrued:r.accrued,paid:paidFor(d.accountId,d.period),importedAt:d.importedAt,provider:v?.name??'',search:normalize([d.originalName,p?.name,p?.address,...(p?.aliases??[]),d.detectedAddress,a?.number,a?.label,a?.namespace,r.account,r.provider,v?.name,period].filter(Boolean).join(' '))};
+ });
+
 }
 
 let current:DocumentRow|undefined;
@@ -144,7 +167,7 @@ function readMoney(id:string):number|null{
 }
 const effectiveProvider=(d:DocumentRow)=>account(d.accountId)?.providerId??providersByCode.get(draft(d).provider)?.id??null;
 function options(id:string,items:{id:number;name:string}[],all:string){
- const s=el<HTMLSelectElement>(id),old=s.value;s.replaceChildren(new Option(all,''));for(const x of items)s.add(new Option(x.name,String(x.id)));if([...s.options].some(o=>o.value===old))s.value=old;
+ const s=el<HTMLSelectElement>(id),old=s.value;s.replaceChildren(new Option(all,''));for(const x of items)s.add(new Option(x.name,String(x.id)));if([...s.options].some(o=>o.value===old))s.value=old;else if(old)writeUI(id,'');
 }
 const needsScan=(d:DocumentRow)=>d.recognition.status==='pending'||d.qr?.status==='pending'||(d.qr?.codes??[]).some(c=>c.format==='ST00012'&&!c.raw&&!c.hasRaw)||(!d.accountId&&!d.autoStatus);
 function renderPaymentQR(d:DocumentRow,slot:HTMLElement){
@@ -253,6 +276,34 @@ function renderOverviewRows(){
  // Unclassified files can matter to any filtered selection; report global unknowns separately.
  el('overview-warning').textContent=(globalUnknown?'В архиве есть PDF без ЛС или периода: '+globalUnknown+'. Они не включены в итог. ':'')+'Учёт только выбранного месяца. Сумма к оплате по PDF может включать прошлый долг и перерасчёт. Остаток после ручных записей не подтверждён поставщиком.';
 }
+function years(){
+ const current=Number(currentMonth().slice(0,4));const ys=[...new Set([...Array.from({length:5},(_,i)=>String(current-i)),...archiveEntries.map(d=>d.period.slice(0,4)).filter(Boolean)])].sort().reverse();
+ for(const id of ['document-year','annual-year']){const n=el<HTMLSelectElement>(id),old=n.value;n.replaceChildren();if(id==='document-year')n.add(new Option('Все годы',''));for(const y of ys)n.add(new Option(y,y));if([...n.options].some(o=>o.value===old))n.value=old;else if(id==='annual-year'){const actual=archiveEntries.map(d=>d.period.slice(0,4)).filter(Boolean).sort().pop();n.value=actual||currentMonth().slice(0,4);}}
+}
+function renderAnnual(){
+ if(!el<HTMLDetailsElement>('annual-panel').open)return;
+ if(!ready){el('annual-head').replaceChildren();el('annual-rows').replaceChildren();el('annual-pager').hidden=true;el('annual-note').textContent='Архив недоступен. Повторите открытие раздела.';return;}
+ const focusKey=(document.activeElement as HTMLElement|null)?.dataset?.annualKey;
+ const year=val('annual-year'),p=val('annual-property'),v=val('annual-provider');
+ const historic=new Set(archiveEntries.filter(d=>d.active&&d.linkedPeriod.slice(0,4)===year).map(d=>d.accountId));
+ const accounts=catalog.accounts.filter(a=>(!p||String(a.propertyId)===p)&&(!v||String(a.providerId)===v)&&(check('annual-archived')||historic.has(a.id)||a.active&&prop(a.propertyId)?.active&&provider(a.providerId)?.active));
+ const limit=25;annualPage=Math.min(annualPage,Math.max(0,Math.ceil(accounts.length/limit)-1));
+ const selected=accounts.slice(annualPage*limit,(annualPage+1)*limit);
+ const result=coverage(archiveEntries,selected.map(a=>a.id),year,currentMonth());
+ const head=node('tr');const heading=node('th','Объект / поставщик / ЛС');heading.scope='col';head.append(heading);for(const m of months){const th=node('th',m);th.scope='col';head.append(th);}el('annual-head').replaceChildren(head);
+ const body=el('annual-rows');body.replaceChildren();
+ for(const entry of result){
+  const a=account(entry.id)!;const row=node('tr'),label=node('th',prop(a.propertyId)?.name??'Объект');label.scope='row';label.append(node('small',[(provider(a.providerId)?.name??'Поставщик'),'ЛС '+a.number,a.namespace,a.label].filter(Boolean).join(' · ')));row.append(label);
+  for(const c of entry.cells){const td=node('td'),names={present:'Есть PDF',review:'На проверку',absent:'Нет PDF',future:'Будущий период'},symbols={present:'✓',review:'!',absent:'○',future:'—'};const b=node('button',symbols[c.status]+(c.count>1?' '+c.count:''),c.status);b.type='button';b.dataset.annualKey=entry.id+':'+c.period;b.title=names[c.status]+' · '+c.period+' · '+c.count+' PDF';b.setAttribute('aria-label',label.textContent+' · '+b.title);b.onclick=()=>{archiveTarget=null;annualScope={accountId:entry.id,period:c.period};archivePage=0;renderArchive();el('archive-heading').scrollIntoView({block:'start'});el('archive-heading').focus({preventScroll:true});};td.append(b);row.append(td);}
+  body.append(row);
+ }
+ if(focusKey)Array.from(body.querySelectorAll<HTMLButtonElement>('button')).find(b=>b.dataset.annualKey===focusKey)?.focus({preventScroll:true});
+ el('annual-pager').hidden=accounts.length<=limit;
+ el('annual-page-label').textContent=accounts.length?String(annualPage*limit+1)+'–'+Math.min((annualPage+1)*limit,accounts.length)+' из '+accounts.length:'';
+ el<HTMLButtonElement>('annual-prev').disabled=annualPage===0;
+ el<HTMLButtonElement>('annual-next').disabled=(annualPage+1)*limit>=accounts.length;
+ el('annual-note').textContent=accounts.length?'Скрытые PDF не учитываются. Архивные ЛС с PDF за этот год включены. Черновики без точно привязанного ЛС и периода видны только в архиве.':'Нет лицевых счетов по выбранным условиям.';
+}
 function render(){
  renderedBusy=busy;
  el<HTMLButtonElement>('import-files').disabled=!ready||busy||!getDesktop();
@@ -260,53 +311,65 @@ function render(){
  const sel=el<HTMLSelectElement>('document-filter'),saved=sel.value;
  sel.replaceChildren(new Option('Все объекты',''));
  for(const p of catalog.properties)sel.add(new Option(p.name+(p.active?'':' (архив)'),String(p.id)));
- if([...sel.options].some(o=>o.value===saved))sel.value=saved;
+ if([...sel.options].some(o=>o.value===saved))sel.value=saved;else if(saved)writeUI('document-filter','');
  const active=documents.filter(d=>d.active);
  options('overview-property',catalog.properties,'Все объекты');
  options('overview-provider',catalog.providers,'Все поставщики');
  options('document-provider',catalog.providers,'Все поставщики');
+ options('document-account',catalog.accounts.map(a=>({id:a.id,name:[prop(a.propertyId)?.name,provider(a.providerId)?.name,a.number,a.namespace,a.label].filter(Boolean).join(' · ')})),'Все счета');
+ options('annual-property',catalog.properties,'Все объекты');options('annual-provider',catalog.providers,'Все поставщики');
+ options('payment-property',catalog.properties,'Все объекты');options('payment-provider',catalog.providers,'Все поставщики');
+ years();
+ if(restorePending&&ready){restoreFields(savedFields);el<HTMLDetailsElement>('annual-panel').open=readUI('annual-open')==='1';restorePending=false;}
+
  el<HTMLButtonElement>('recognize-all').disabled=!ready||busy||!active.some(needsScan);
  el<HTMLButtonElement>('retry-drafts').disabled=!ready||busy||!active.some(d=>!d.confirmed);
  if(!el('overview').hidden)renderOverview();
  if(!el('payments').hidden)renderPayments();
- if(!el('documents').hidden)renderArchive();
+ if(!el('documents').hidden){renderAnnual();renderArchive();}
 }
 function renderArchive(){
  preserveRows(el('document-list'),renderArchiveRows);
 }
 function renderArchiveRows(){
- const sel=el<HTMLSelectElement>('document-filter');
- const target=archiveTarget;
- for(const id of ['document-filter','document-provider','document-period','hidden-docs','unlinked-only'])el<HTMLInputElement|HTMLSelectElement>(id).disabled=Boolean(target);
- el('archive-target').hidden=!target;
+ const target=archiveTarget,scope=annualScope;
+ for(const id of [...archiveFields,'document-search'])el<HTMLInputElement|HTMLSelectElement>(id).disabled=Boolean(target||scope);
+ el('archive-target').hidden=!(target||scope);
  if(target){const doc=documents.find(d=>d.sha256===target.hash);el('archive-target-text').textContent=doc?'Из уведомления: '+doc.originalName+' · '+(doc.period||draft(doc).period||'Период не указан')+(!doc.active?' · В архиве':''):'Квитанция из уведомления недоступна.';}
+ else if(scope){const a=account(scope.accountId);el('archive-target-text').textContent='За '+scope.period+' · '+(a?[(prop(a.propertyId)?.name),provider(a.providerId)?.name,'ЛС '+a.number].filter(Boolean).join(' · '):'Счёт недоступен');}
  const active=documents.filter(d=>d.active);
- const groups=new Map<string,number>();for(const d of active){if(d.accountId!==null&&d.period){const k=key(d.accountId,d.period);groups.set(k,(groups.get(k)??0)+1);}}
- const rows=documents.filter(d=>target?d.sha256===target.hash:(d.active||el<HTMLInputElement>('hidden-docs').checked)&&(!sel.value||String(d.propertyId)===sel.value)&&(!el<HTMLInputElement>('unlinked-only').checked||d.accountId===null)&&(!el<HTMLInputElement>('document-period').value||(d.period||draft(d).period)===el<HTMLInputElement>('document-period').value)&&(!el<HTMLSelectElement>('document-provider').value||String(effectiveProvider(d))===el<HTMLSelectElement>('document-provider').value));
+ const entries=scope?archiveEntries.filter(d=>d.active&&d.accountId===scope.accountId&&d.linkedPeriod===scope.period):target?[]:archiveFilter(archiveEntries,{query:val('document-search'),year:val('document-year'),month:val('document-month'),property:val('document-filter'),provider:val('document-provider'),account:val('document-account'),status:val('document-status'),sort:val('document-sort'),hidden:check('hidden-docs'),unlinked:check('unlinked-only')});
+ const rows=target?documents.filter(d=>d.sha256===target.hash):entries.map(d=>docsByID.get(d.id)!);
  el('archive-count').textContent='Найдено: '+rows.length+' · Активных: '+active.length+' · Без ЛС: '+active.filter(d=>d.accountId===null).length;
  const list=el('document-list');list.replaceChildren();pageBounds('archive',ready?rows.length:0);
  if(!ready){list.append(node('p','Архив недоступен.','list-empty'));return;}
- if(!rows.length){list.append(node('p',target?'Целевая квитанция не найдена. Снимите выборку, чтобы увидеть архив.':'Нет документов по выбранным условиям.','list-empty'));return;}
+ if(!rows.length){list.append(node('p',target?'Целевая квитанция не найдена. Снимите выборку, чтобы увидеть архив.':scope?'За этот месяц по выбранному ЛС нет активных PDF. Это не означает наличие долга.':'Нет документов по выбранным условиям.','list-empty'));return;}
  const from=pageBounds('archive',rows.length);
  for(const d of rows.slice(from,from+pageSize)){
   const r=rowKey(node('div','','catalog-row doc-row'),'document:'+d.sha256),info=node('div','','row-info'),buttons=node('div','','row-actions');
   info.append(node('div',d.originalName,'row-title'));
   const a=account(d.accountId),p=prop(d.propertyId),v=provider(a?.providerId??null);
   info.append(node('div',[p?.name??'Объект не выбран',a?((v?.name??'')+' · ЛС '+a.number):'ЛС не выбран',d.period||'Период не указан'].join(' · '),'muted row-detail'));
-  info.append(node('div',d.confirmed?(d.confirmationSource==='automatic'?'Автосверено · ':'Подтверждено · ')+fmt(d.amount):(d.recognition.status==='pending'||d.qr?.status==='pending')?'Ожидает распознавания':draft(d).status==='manual'?'Ручной ввод':('Черновик · '+fmt(draft(d).amount)), 'row-detail'));
+  if(!d.confirmed){const r=draft(d),suggested=[!a&&r.account?'ЛС '+r.account:'',!a&&effectiveProvider(d)?provider(effectiveProvider(d))?.name:'',!d.period&&r.period?r.period:''].filter(Boolean);if(suggested.length)info.append(node('div','Распознано (не подтверждено): '+suggested.join(' · '),'muted row-detail'));}
+  info.append(node('div',d.confirmed?(d.confirmationSource==='automatic'?'Автосверено · ':'Подтверждено · ')+'К оплате по PDF: '+fmt(d.amount):(d.recognition.status==='pending'||d.qr?.status==='pending')?'Ожидает распознавания':draft(d).status==='manual'?'Ручной ввод':('Черновик · к оплате: '+fmt(draft(d).amount)), 'row-detail'));
+  info.append(node('div',(d.confirmed?'Начислено: ':'Начислено (черновик): ')+fmt(d.confirmed?d.accrued:draft(d).accrued),'muted row-detail'));
   if(d.autoStatus)info.append(node('div',d.autoStatus,'muted row-detail'));
   info.append(node('small',qrStatus(d),'muted'));
-  if(qrWarnings(d).length)info.append(node('div','⚠ QR: требуется проверка','qr-warning'));
+  if(qrWarnings(d).length)info.append(node('div','⚠ QR: '+qrWarnings(d).join(' · '),'qr-warning review-reason'));
+  if(!d.confirmed){const missing=[!d.accountId&&!draft(d).account?'лицевой счёт':!d.accountId?'привязка ЛС':'',!d.period&&!draft(d).period?'период':'',draft(d).amount===null?'сумма к оплате':''].filter(Boolean);info.append(node('div',missing.length?'На проверку: отсутствует '+missing.join(', '):'На проверку: поля не подтверждены. Сверьте с PDF.','review-reason qr-warning'));}
+  else if(d.active&&!chosenDocument(d))info.append(node('div','Не выбрана действующая версия для сводки','review-reason'));
+
   if(chosenDocument(d)){const st=statusFor(d);info.append(node('div',st.text+' · осталось '+fmt(st.remaining),'payment-state '+st.cls));buttons.append(action('Записать платёж',()=>openPayment(d)));}
   if(d.preferred)info.append(node('small','Выбрана для сводки','muted'));
   const date=new Date(d.importedAt);
   info.append(node('div',(Number.isNaN(date.valueOf())?'':date.toLocaleDateString('ru-RU')+' · ')+Math.max(1,Math.round(d.size/1024))+' КБ','muted row-detail'));
   if(!d.active)buttons.append(node('span','Скрыт','archive-badge'));
-  if(d.accountId!==null&&d.period&&(groups.get(d.accountId+':'+d.period)??0)>1)buttons.append(node('span','Несколько PDF за период','archive-badge'));
+  if(d.accountId!==null&&d.period&&(docsByKey.get(key(d.accountId,d.period))?.length??0)>1)buttons.append(node('span','Несколько PDF за период','archive-badge'));
   if(d.accountId!==null&&(!a?.active||!p?.active||!v?.active))buttons.append(node('span','ЛС в архиве','archive-badge'));
   buttons.prepend(action('Просмотр',()=>void openPreview(d),true),action('Проверить',()=>openLink(d)));
   const more=node('details','','row-more'),moreActions=node('div','','more-actions');more.append(node('summary','Ещё'));
-  moreActions.append(action('Распознать',()=>void recognizeBatch([d.id])),action(d.active?'Скрыть':'Вернуть',()=>void toggle(d)));
+  if(d.active)moreActions.append(action(d.confirmed?'Распознать':'Распознать заново',()=>void (d.confirmed?recognizeBatch([d.id]):retryDrafts([d.id]))));
+  moreActions.append(action('Сохранить PDF',()=>void exportDocument(d.id)),action(d.active?'Скрыть':'Вернуть',()=>void toggle(d)));
   if(!d.active){const del=action('Удалить навсегда',()=>void deleteDocument(d));del.className='danger-button';moreActions.append(del);}
   more.append(moreActions);buttons.append(more);
   r.append(info,buttons);list.append(r);
@@ -343,7 +406,7 @@ function showReport(r:Report){
 }
 async function runImport(fn:()=>Promise<Report>){
  if(!ready||busy)return;
- archiveTarget=null;archivePage=0;busy=true;render();reportStatus('Импортируем PDF…');
+ archiveTarget=null;annualScope=null;archivePage=0;busy=true;render();reportStatus('Импортируем PDF…');
  try{const r=await fn();if(r.items?.length||r.truncated){showReport(r);reportStatus('Импорт завершён. Проверьте и привяжите добавленные документы.','success');}else reportStatus('Файлы не выбраны или папка не содержит PDF.');
  await refreshDocuments();const ids=r.items.filter(i=>i.status==='added').map(i=>i.documentId);if(ids.length)await recognizeIDs(ids);}
  catch(err){reportStatus(message(err),'error');}
@@ -358,9 +421,9 @@ async function recognizeIDs(ids:number[],retry=false,selectPeriod=true){
   try{const svc=getService()!;await svc.RecognizeDocumentBundle(ids[i],result.text,result.meterText||result.text,result.status,result.codes,retry);}catch{failed++;}
  }
  await refreshDocuments();await refreshCatalog();
- const months=[...new Set(documents.filter(d=>ids.includes(d.id)&&d.period).map(d=>d.period))];
- if(selectPeriod&&!archiveTarget&&!overviewTarget&&months.length===1&&el<HTMLInputElement>('period').value!==months[0]){const p=el<HTMLInputElement>('period');p.value=months[0];p.dispatchEvent(new Event('change'));}
- const routed=documents.filter(d=>ids.includes(d.id)&&d.accountId!==null).length;
+ const idSet=new Set(ids);const months=[...new Set(documents.filter(d=>idSet.has(d.id)&&d.period).map(d=>d.period))];
+ if(selectPeriod&&!archiveTarget&&!annualScope&&!overviewTarget&&months.length===1&&el<HTMLInputElement>('period').value!==months[0]){const p=el<HTMLInputElement>('period');p.value=months[0];p.dispatchEvent(new Event('change'));}
+ const routed=documents.filter(d=>idSet.has(d.id)&&d.accountId!==null).length;
  reportStatus(failed?'Не удалось сохранить часть результатов.':'Распознано: '+ids.length+' · привязано: '+routed+' · проверьте оставшиеся черновики.',failed?'error':'success');
  return {failed,routed};
 }
@@ -369,16 +432,16 @@ async function recognizeBatch(ids:number[],retry=false){
  try{await recognizeIDs(ids,retry);}catch(err){reportStatus(message(err),'error');}finally{busy=false;render();}
 }
 export const documentsBusy=()=>busy;
-export function clearImportReport(){archivePage=0;paymentPage=0;clearOverviewTarget();archiveTarget=null;openedRows.clear();for(const id of ['overview-rows','review-rows','paid-rows','zero-rows','document-list','payments-list'])el(id).replaceChildren();const p=el('import-report');p.replaceChildren();p.hidden=true;for(const id of ['document-period','payment-period-filter'])el<HTMLInputElement>(id).value='';for(const id of ['hidden-docs','unlinked-only','payment-show-void','show-archived'])el<HTMLInputElement>(id).checked=false;for(const id of ['document-filter','document-provider','overview-property','overview-provider','payment-property','payment-provider','account-filter'])el<HTMLSelectElement>(id).value='';current=undefined;paymentTarget=undefined;voidTarget=undefined;}
+export function clearImportReport(){resetUI();resetArchiveFilters();ready=false;dirty=true;documents=[];payments=[];catalog={properties:[],providers:[],accounts:[]};reindex();modelRevision++;el('annual-head').replaceChildren();el('annual-rows').replaceChildren();annualPage=0;restorePending=true;archivePage=0;paymentPage=0;clearOverviewTarget();archiveTarget=null;annualScope=null;el<HTMLDetailsElement>('annual-panel').open=false;for(const id of annualFields){const n=el<HTMLInputElement|HTMLSelectElement>(id);if(n instanceof HTMLInputElement)n.checked=false;else n.selectedIndex=0;} openedRows.clear();for(const id of ['overview-rows','review-rows','paid-rows','zero-rows','document-list','payments-list'])el(id).replaceChildren();const p=el('import-report');p.replaceChildren();p.hidden=true;for(const id of ['payment-period-filter'])el<HTMLInputElement>(id).value='';for(const id of ['hidden-docs','unlinked-only','payment-show-void','show-archived'])el<HTMLInputElement>(id).checked=false;for(const id of ['document-filter','document-provider','overview-property','overview-provider','payment-property','payment-provider','account-filter'])el<HTMLSelectElement>(id).value='';current=undefined;paymentTarget=undefined;voidTarget=undefined;}
 function confirmDocAction(title:string,description:string,button:string):Promise<boolean>{
  el('doc-archive-title').textContent=title;el('doc-archive-message').textContent=description;el('doc-archive-confirm').textContent=button;
  const d=el<HTMLDialogElement>('doc-archive-dialog');d.returnValue='cancel';
  return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});d.showModal();});
 }
-async function retryDrafts(){
+async function retryDrafts(selected?:number[]){
  if(busy||!ready)return;
- const ids=documents.filter(d=>d.active&&!d.confirmed).map(d=>d.id);if(!ids.length)return;
- if(!await confirmDocAction('Распределить черновики заново?','Программа повторно распознает все неподтверждённые PDF, дополнит недостающие связи и запомнит адрес ранее выбранного объекта. При расхождениях оставит документ на проверку. Подтверждённые документы и платежи не изменятся.','Распределить'))return;
+ const ids=documents.filter(d=>d.active&&!d.confirmed&&(!selected||selected.includes(d.id))).map(d=>d.id);if(!ids.length)return;
+ if(!await confirmDocAction(selected?'Распознать квитанцию заново?':'Распределить черновики заново?','Программа повторно распознает выбранные неподтверждённые PDF, дополнит недостающие связи и запомнит адрес ранее выбранного объекта. При расхождениях оставит документ на проверку. Подтверждённые документы и платежи не изменятся.','Распределить'))return;
  busy=true;render();
  try{
   const result=await recognizeIDs(ids,true);
@@ -532,6 +595,7 @@ async function attachReceipt(id:number){
  try{if(await getDesktop()!.ChooseReceipt(id)){await refreshDocuments();reportStatus('Оригинал чека прикреплён.','success');}}
  catch(err){reportStatus(message(err),'error');}finally{busy=false;render();}
 }
+async function exportDocument(id:number){if(!getDesktop())return;try{if(await getDesktop()!.ExportPDF(id))reportStatus('Оригинал PDF сохранён.','success');}catch(err){reportStatus(message(err),'error');}}
 async function exportReceipt(id:number){if(!getDesktop())return;try{if(await getDesktop()!.ExportReceipt(id))reportStatus('Оригинал чека сохранён.','success');}catch(err){reportStatus(message(err),'error');}}
 function previewControls(){
  el<HTMLButtonElement>('pdf-prev').disabled=!pdf||previewBusy||pageNumber<=1;
@@ -610,9 +674,18 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
  el('qr-dialog').addEventListener('close',()=>el<HTMLImageElement>('large-qr').removeAttribute('src'));
  el('import-files').addEventListener('click',()=>void runImport(()=>getDesktop()!.ChoosePDFs()));
  el('import-folder').addEventListener('click',()=>void runImport(()=>getDesktop()!.ChooseFolder()));
- el('overview-clear').onclick=()=>{clearOverviewTarget();el<HTMLSelectElement>('overview-property').value='';el<HTMLSelectElement>('overview-provider').value='';renderOverview();el('overview-scope').focus({preventScroll:true});};
- el('archive-clear').onclick=()=>{archiveTarget=null;archivePage=0;renderArchive();el('archive-heading').focus({preventScroll:true});};
- for(const id of ['document-filter','document-provider','document-period','overview-property','overview-provider','unlinked-only','hidden-docs'])el(id).addEventListener('change',()=>{archivePage=0;render();});
+ el('overview-clear').onclick=()=>{clearOverviewTarget();el<HTMLSelectElement>('overview-property').value='';el<HTMLSelectElement>('overview-provider').value='';saveFields(['overview-property','overview-provider']);renderOverview();el('overview-scope').focus({preventScroll:true});};
+ el('archive-clear').onclick=()=>{archiveTarget=null;annualScope=null;archivePage=0;renderArchive();el('archive-heading').focus({preventScroll:true});};
+ for(const [i,m] of months.entries())el<HTMLSelectElement>('document-month').add(new Option(m,String(i+1).padStart(2,'0')));
+ el('archive-reset').onclick=()=>{resetArchiveFilters();renderArchive();};
+ for(const id of archiveFields)el(id).addEventListener('change',()=>{archivePage=0;saveFields([id]);renderArchive();});
+ el('document-search').addEventListener('input',()=>{archivePage=0;renderArchive();});
+ for(const id of ['overview-property','overview-provider'])el(id).addEventListener('change',()=>{saveFields([id]);renderOverview();});
+ for(const id of annualFields)el(id).addEventListener('change',()=>{annualPage=0;saveFields([id]);renderAnnual();});
+ el('annual-panel').addEventListener('toggle',()=>{writeUI('annual-open',el<HTMLDetailsElement>('annual-panel').open?'1':'');renderAnnual();});
+ el('annual-prev').onclick=()=>{annualPage=Math.max(0,annualPage-1);renderAnnual();};
+ el('annual-next').onclick=()=>{annualPage++;renderAnnual();};
+
  el('doc-archive-cancel').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('cancel'));
  el('doc-archive-confirm').addEventListener('click',()=>el<HTMLDialogElement>('doc-archive-dialog').close('ok'));
  el('retry-drafts').addEventListener('click',()=>void retryDrafts());
@@ -625,7 +698,7 @@ export async function initDocuments(svc:typeof getService,desktop:typeof getDesk
  el('link-cancel').addEventListener('click',()=>{if(!busy)linkDialog.close();});
  linkDialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  el('pdf-review').addEventListener('click',()=>{if(current&&!busy){const d=current;pdfDialog.close();openLink(d);}});
- for(const id of ['payment-property','payment-provider','payment-period-filter','payment-show-void'])el(id).addEventListener('change',()=>{paymentPage=0;renderPayments();});
+ for(const id of ['payment-property','payment-provider','payment-period-filter','payment-show-void'])el(id).addEventListener('change',()=>{paymentPage=0;saveFields([id]);renderPayments();});
  el('payment-amount').addEventListener('input',()=>{el<HTMLInputElement>('payment-excess').checked=false;updateExcess();});
  for(const id of ['payment-amount','payment-date','payment-reference'])el(id).addEventListener('input',()=>{el<HTMLInputElement>('payment-duplicate').checked=false;el('payment-duplicate-label').hidden=true;el<HTMLInputElement>('payment-actual').checked=false;});
  el('payment-form').addEventListener('submit',e=>void savePayment(e));

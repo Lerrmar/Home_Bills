@@ -44,6 +44,7 @@ func main() {
 		BackgroundColour: options.NewRGB(244, 247, 246),
 		Bind:             []interface{}{svc, desktop},
 		OnStartup:        desktop.startup,
+		OnDomReady:       desktop.restoreWindow,
 		OnBeforeClose:    desktop.beforeClose,
 		OnShutdown:       desktop.shutdown,
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: false},

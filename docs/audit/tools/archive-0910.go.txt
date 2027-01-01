@@ -1,0 +1,178 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/Lerrmar/Home_Bills/internal/app"
+	"github.com/Lerrmar/Home_Bills/internal/domain"
+	"github.com/Lerrmar/Home_Bills/internal/storage"
+	"net/http"
+	"os"
+	"reflect"
+	"strconv"
+)
+
+func main() {
+	if len(os.Args) != 3 {
+		panic("use only new temporary database and synthetic PDF path")
+	}
+	if _, err := os.Stat(os.Args[1]); !os.IsNotExist(err) {
+		panic("database path must be new")
+	}
+	f, e := os.OpenFile(os.Args[2], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		panic(e)
+	}
+	if _, e = f.Write(demoPDF("synthetic-import")); e != nil {
+		f.Close()
+		panic(e)
+	}
+	if e = f.Close(); e != nil {
+		panic(e)
+	}
+	d, e := storage.Open(os.Args[1])
+	if e != nil {
+		panic(e)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	n, _ := strconv.Atoi(os.Getenv("AUDIT_COUNT"))
+	if n < 9 {
+		panic("count")
+	}
+	p, e := d.SaveProperty(ctx, domain.Property{Name: "Synthetic Apartment", Active: true})
+	if e != nil {
+		panic(e)
+	}
+	q, e := d.SaveProperty(ctx, domain.Property{Name: "Synthetic Storage", Active: true})
+	if e != nil {
+		panic(e)
+	}
+	accounts := []int64{}
+	for i := 0; i < 50; i++ {
+		pp := p
+		if i%2 == 1 {
+			pp = q
+		}
+		id, e := d.SaveAccount(ctx, domain.Account{PropertyID: pp, ProviderID: int64(1 + i%4), Number: fmt.Sprintf("TEST%04d", i+1), Active: true})
+		if e != nil {
+			panic(e)
+		}
+		accounts = append(accounts, id)
+	}
+	for i := 0; i < n; i++ {
+		ai := i % 50
+		period := fmt.Sprintf("%d-%02d", 2023+(i/600)%3, 1+(i/50)%12)
+		name := fmt.Sprintf("Synthetic-%05d.pdf", i+1)
+		if i < 9 {
+			ai = 0
+			period = fmt.Sprintf("2026-%02d", i+1)
+		}
+		if i == 5 {
+			ai = 1
+			period = "2026-03"
+		}
+		if i == 6 {
+			ai = 0
+			period = "2026-02"
+		}
+		if i == 7 {
+			ai = 1
+			period = "2026-04"
+		}
+		if i == 8 {
+			ai = 1
+			period = "2026-05"
+		}
+		id, duplicate, e := d.ImportDocument(ctx, name, demoPDF(name))
+		if e != nil || duplicate {
+			panic(fmt.Sprint(e))
+		}
+		pp := p
+		if ai%2 == 1 {
+			pp = q
+		}
+		account := accounts[ai]
+		amount, accrued := int64(10000), int64(12000)
+		if i == 3 {
+			amount = 0
+			accrued = -200
+		}
+		if i == 7 {
+			continue
+		}
+		if e = d.LinkDocument(ctx, domain.DocumentLink{ID: id, PropertyID: &pp, AccountID: &account, Period: period, Amount: &amount, Accrued: &accrued, Confirmed: i != 6}); e != nil {
+			panic(e)
+		}
+		if i == 8 {
+			if e = d.SetDocumentActive(ctx, id, false); e != nil {
+				panic(e)
+			}
+		}
+		if i == 0 || i == 2 {
+			pay := amount
+			if i == 2 {
+				pay = 4000
+			}
+			if _, e = d.AddPayment(ctx, domain.PaymentInput{DocumentID: id, Amount: pay, PaidOn: "2026-10-04"}); e != nil {
+				panic(e)
+			}
+		}
+	}
+	svc := reflect.ValueOf(app.New(d))
+	http.Handle("/", http.FileServer(http.Dir("frontend/dist")))
+	http.HandleFunc("/bridge/", func(w http.ResponseWriter, r *http.Request) {
+		m := svc.MethodByName(r.URL.Path[len("/bridge/"):])
+		if !m.IsValid() {
+			http.Error(w, "unknown", 400)
+			return
+		}
+		var in []reflect.Value
+		var args []json.RawMessage
+		if json.NewDecoder(r.Body).Decode(&args) != nil {
+			http.Error(w, "invalid", 400)
+			return
+		}
+		for i := 0; i < m.Type().NumIn(); i++ {
+			v := reflect.New(m.Type().In(i))
+			if json.Unmarshal(args[i], v.Interface()) != nil {
+				http.Error(w, "invalid", 400)
+				return
+			}
+			in = append(in, v.Elem())
+		}
+		out := m.Call(in)
+		w.Header().Set("Content-Type", "application/json")
+		if !out[len(out)-1].IsNil() {
+			w.WriteHeader(400)
+			json.NewEncoder(w).Encode(out[len(out)-1].Interface().(error).Error())
+			return
+		}
+		if len(out) == 1 {
+			json.NewEncoder(w).Encode(nil)
+		} else {
+			json.NewEncoder(w).Encode(out[0].Interface())
+		}
+	})
+	panic(http.ListenAndServe("127.0.0.1:18739", nil))
+}
+func demoPDF(note string) []byte {
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offsets := []int{0}
+	objects := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R >>", "<< /Length 0 >>\nstream\n\nendstream"}
+	for i, obj := range objects {
+		offsets = append(offsets, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, obj)
+	}
+	fmt.Fprintf(&b, "%% %s\n", note)
+	x := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(offsets))
+	for _, o := range offsets[1:] {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), x)
+	return b.Bytes()
+}

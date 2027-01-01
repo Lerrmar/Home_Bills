@@ -155,6 +155,7 @@ func (d *Desktop) startBackground(ctx context.Context) {
 	}()
 }
 func (d *Desktop) beforeClose(ctx context.Context) bool {
+	d.saveWindow()
 	if !d.background.quit.Load() && d.background.tray.Load() && trayReady.Load() {
 		wruntime.WindowHide(ctx)
 		return true

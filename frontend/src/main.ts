@@ -1,3 +1,4 @@
+import {readUI,writeUI} from './ui-state.js';
 import {initMeters,refreshMeters,metersBusy,type MeterService} from "./meters.js";
 import {initAnalytics,refreshAnalytics,analyticsBusy,type AnalyticsService} from "./analytics.js";
 import {initNotifications,refreshNotifications,notificationsBusy,type NotificationService,type NoticeTarget} from "./notifications.js";
@@ -42,7 +43,7 @@ const bridge = () => window.go?.app?.Service;
 let activePage='overview',navigationEpoch=0;
 function switchPage(page: string) {
  if (!['overview','settings','catalog','documents','payments','notifications','analytics','meters'].includes(page)) return;
- const changed=activePage!==page;activePage=page;navigationEpoch++;
+ const changed=activePage!==page;activePage=page;navigationEpoch++;writeUI('page',page);
  for (const id of ['overview','settings','catalog','documents','payments','notifications','analytics','meters']) el(id).hidden = id !== page;
  el('month-tools').hidden=page!=='overview';
  if(page==='settings')void loadBackground();
@@ -112,7 +113,7 @@ function renderWatch(proposed?:boolean){
  el<HTMLButtonElement>('watch-choose').disabled=!watchReady||watchBusy;
  el<HTMLSelectElement>('watch-interval').value=String(watch.intervalSeconds);
  el<HTMLSelectElement>('watch-interval').disabled=!watchReady||watchBusy;
- el<HTMLButtonElement>('watch-scan').disabled=!watchReady||watchBusy||!watch.enabled;
+ el<HTMLButtonElement>('watch-scan').disabled=!watchReady||watchBusy||!watch.enabled;el<HTMLButtonElement>('open-watch-folder').disabled=!watchReady||watchBusy||!watch.folder||!window.go?.main?.Desktop?.OpenWatchFolder;
 }
 function watchStatus(s:string){el('watch-status').textContent=s;}
 async function loadWatch(){
@@ -143,6 +144,7 @@ async function pollWatch(followup=false){
 }
 el('watch-choose').addEventListener('click',()=>void configureWatch(()=>window.go!.main!.Desktop!.ChooseWatchFolder()));
 el('watch-enabled').addEventListener('change',()=>{const enabled=el<HTMLInputElement>('watch-enabled').checked;void configureWatch(()=>bridge()!.SaveWatchSettings({...watch,enabled}),enabled);});
+el('open-watch-folder').addEventListener('click',async()=>{try{await window.go!.main!.Desktop!.OpenWatchFolder();}catch(err){report(typeof err==='string'?err:err instanceof Error?err.message:'Не удалось открыть выбранную папку','error');}});
 el('watch-scan').addEventListener('click',()=>scheduleWatch(0));
 el('watch-interval').addEventListener('change',()=>{const intervalSeconds=Number(el<HTMLSelectElement>('watch-interval').value);void configureWatch(()=>bridge()!.SaveWatchSettings({...watch,intervalSeconds}));});
 el('reset-database').addEventListener('click',()=>{
@@ -164,7 +166,7 @@ el('reset-form').addEventListener('submit',async e=>{
  finally{busy=false;resetting=false;resetInput.disabled=false;el<HTMLButtonElement>('reset-cancel').disabled=false;setControls();}
 });
 async function start() {
- try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!busy&&!resetting&&!document.querySelector("dialog[open]"))importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);window.runtime?.EventsOn?.("homebills:background-tick",()=>{if(nextWatchDue&&Date.now()>=nextWatchDue&&!workActive())scheduleWatch(0);});void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
+ try { const service = bridge(); if (!service) throw new Error('Для работы с базой запустите приложение Home Bills.'); state = await service.Bootstrap(); render(); await initCatalog(bridge,report); await initDocuments(bridge,()=>window.go?.main?.Desktop,report); switchPage(readUI('page')||'overview'); window.runtime?.OnFileDrop?.((_x,_y,paths)=>{if(!busy&&!resetting&&!document.querySelector("dialog[open]"))importDropped(paths)},true); report('Локальное хранилище готово. Подключение к интернету не требуется.','success'); await loadWatch();scheduleWatch(0);window.runtime?.EventsOn?.("homebills:background-tick",()=>{if(nextWatchDue&&Date.now()>=nextWatchDue&&!workActive())scheduleWatch(0);});void refreshNotifications();window.setInterval(()=>void refreshNotifications(),60000); }
  catch (err) { report(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Не удалось открыть хранилище. Перезапустите приложение.','error'); setControls(); }
 }
 const legacyDialog=el<HTMLDialogElement>('legacy-dialog'),legacyText=el<HTMLInputElement>('legacy-text'),legacySubmit=el<HTMLButtonElement>('legacy-submit');
