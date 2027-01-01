@@ -4,40 +4,45 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
-  <title>Home Bills</title><link rel="stylesheet" href="style.css">
+  <title>Home Bills</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="paper.css">
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar">
-      <div class="brand"><div class="brandmark" aria-hidden="true">HB</div><div>Home Bills<small>Коммунальные платежи</small></div></div>
+      <div class="brand"><span class="kit-logo" title="Квитантик"></span>Home Bills</div>
       <nav aria-label="Разделы">
-        <button class="nav active" data-page="overview" aria-current="page">Обзор</button>
-        <button class="nav" data-page="documents">Квитанции</button>
-        <button class="nav" data-page="payments">Платежи</button>
-        <button class="nav" data-page="analytics">Статистика</button>
-        <button class="nav" data-page="meters">Счётчики</button>
-        <button class="nav" data-page="catalog">Объекты и счета</button>
-        <button class="nav" data-page="notifications">Уведомления <span id="notice-badge" class="notice-badge" hidden></span></button>
-        <button class="nav" data-page="settings">Настройки</button>
+        <button class="nav active" data-page="overview" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 11 12 2l10 9M5 9v12h5v-7h4v7h5V9"/></svg>Обзор</button>
+        <button class="nav" data-page="documents"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20l-4-2-3 2-3-2-4 2zM9 7h6M9 12h6"/></svg>Квитанции</button>
+        <button class="nav" data-page="payments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h20v15H2zM2 10h20M6 15h4"/></svg>Платежи</button>
+        <button class="nav" data-page="analytics"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 20h18M6 16v-6m6 6V3m6 13V7"/></svg>Статистика</button>
+        <button class="nav" data-page="meters"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19a10 10 0 1 1 18 0zM12 14l5-6"/></svg>Счётчики</button>
+        <button class="nav" data-page="catalog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Объекты и счета</button>
+        <button class="nav" data-page="notifications"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 21h4M12 2v1"/></svg>Уведомления <span id="notice-badge" class="notice-badge" hidden></span></button>
+        <button class="nav" data-page="settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3l1-2h4l1 3 3 1 3-1 2 4-2 2v4l2 2-2 4-3-1-3 1-1 3h-4l-1-3-3-1-3 1-2-4 2-2v-4L1 8l2-4 3 1zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg>Настройки</button>
       </nav>
-      <div class="sidebar-foot"><span class="dot" aria-hidden="true"></span><span>Локальный режим</span><small>Версия <span id="version">0.8.0</span></small></div>
     </aside>
     <main>
-      <header class="topbar"><div><span class="eyebrow">HOME BILLS</span><h1 id="page-title">Обзор</h1></div><div class="local-label">Данные хранятся локально</div></header>
+      <header class="topbar"><h1 id="page-title">Обзор</h1>
+        <div id="month-tools"><div class="month-nav"><button id="prev-month" aria-label="Предыдущий месяц">‹</button><label><span id="month-name">Месяц</span><input id="period" aria-label="Расчётный период" type="month" min="0001-01" max="9999-12" disabled></label><button id="next-month" aria-label="Следующий месяц">›</button></div><button class="action" id="overview-import">＋ Добавить PDF</button></div>
+      </header>
       <div id="status" role="status" aria-live="polite" class="status">Открываем локальное хранилище…</div>
       <section id="overview" class="page" aria-labelledby="page-title">
-        <div class="sectionhead"><div><h2>Начисления</h2><p>Данные по всем объектам недвижимости</p></div><label class="period">Расчётный период <input id="period" type="month" min="0001-01" max="9999-12" disabled></label></div>
-        <div class="metrics">
-          <article class="metric"><span>К оплате по PDF</span><strong id="overview-sum">—</strong><small id="overview-sum-note">Положительные суммы подтверждённых PDF</small></article>
-          <article class="metric"><span>Учтено вручную</span><strong id="overview-paid">—</strong><small>По подтверждённым квитанциям</small></article>
-          <article class="metric primary"><span>Осталось по учёту</span><strong id="overview-remaining">—</strong><small id="overview-remaining-note">Не баланс поставщика</small></article>
-          <article class="metric"><span>Нет квитанции</span><strong id="overview-missing">—</strong><small>Действующие лицевые счета</small></article>
-          <article class="metric"><span>Квитанции за месяц</span><strong id="document-total">0</strong><small id="overview-pending">Требуют проверки: —</small></article>
+        <div class="bill-layout">
+          <article class="balance"><h2>Осталось</h2><strong id="overview-remaining">—</strong>
+            <div class="balance-line">Оплачено <b id="overview-paid">—</b></div>
+            <div class="balance-line">По PDF <b id="overview-sum">—</b></div>
+            <progress id="bill-progress" max="100" aria-label="Доля оплаты по квитанциям" hidden></progress>
+            <small id="overview-remaining-note"></small>
+            <div id="kitten" role="img" aria-label="Квитантик" title="Квитантик"></div>
+          </article>
+          <div class="tickets">
+            <section class="panel"><div class="ticket-head"><h2>К оплате</h2><details id="bill-filters"><summary>Фильтры</summary><div class="document-filters"><label>Объект<select id="overview-property"></select></label><label>Поставщик<select id="overview-provider"></select></label></div></details></div><div id="overview-rows"></div></section>
+            <section class="panel" id="review-ticket" hidden><h2>К проверке</h2><div id="review-rows"></div></section>
+            <section class="panel" id="paid-ticket" hidden><h2>Уже оплачено</h2><div id="paid-rows"></div></section>
+            <section class="panel" id="zero-ticket" hidden><h2>Без суммы к оплате</h2><div id="zero-rows"></div></section>
+          </div>
         </div>
-        <section class="panel receipts"><div class="panel-head"><h2>К оплате по поставщикам</h2><button class="secondary" id="overview-import">Добавить квитанции</button></div>
-          <div class="document-filters"><label>Объект<select id="overview-property"></select></label><label>Поставщик<select id="overview-provider"></select></label></div>
-          <p id="overview-warning" class="summary-warning muted"></p><div id="overview-rows" class="catalog-list"></div>
-        </section>
+        <div class="bill-note"><span id="overview-sum-note"></span> · Нет квитанции <b id="overview-missing">—</b> · PDF за месяц <b id="document-total">0</b> · <span id="overview-pending"></span><p id="overview-warning"></p></div>
         <section class="panel providers" hidden><div class="panel-head"><h2>Поставщики</h2><span id="overview-account-count" hidden></span><span id="provider-count" class="muted">—</span></div><ul id="overview-providers"></ul></section>
       </section>
       <section id="documents" class="page" hidden aria-labelledby="page-title">
@@ -187,7 +192,7 @@
         <section class="panel settings-panel"><h2>Папка квитанций</h2><p>Home Bills проверяет выбранную папку при запуске и с выбранным интервалом во время работы. Исходные файлы остаются на месте.</p><div id="watch-path" class="row-detail muted">Папка не выбрана</div><div class="row-actions"><button class="action" id="watch-choose" disabled>Выбрать папку</button><button class="secondary" id="watch-scan" disabled>Проверить сейчас</button></div><label class="field"><span><input type="checkbox" id="watch-enabled" disabled> Автоматически импортировать PDF</span></label><label class="field">Интервал проверки<select id="watch-interval" disabled><option value="30">30 секунд</option><option value="60" selected>1 минута</option><option value="300">5 минут</option><option value="900">15 минут</option></select></label><p id="watch-status" role="status" aria-live="polite">Ожидание запуска</p></section>
         <section class="panel settings-panel"><h2>Оформление</h2><p>Выбор сохраняется на этом компьютере.</p><fieldset id="theme-group" disabled><legend>Цветовая тема</legend><div class="themes"><label><input type="radio" name="theme" value="system" checked><span>Системная</span></label><label><input type="radio" name="theme" value="light"><span>Светлая</span></label><label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label></div></fieldset></section>
         <section class="panel settings-panel"><h2>Расчётный период</h2><p>По умолчанию открывается последний выбранный месяц.</p><button id="reset-period" class="secondary" disabled>Использовать текущий месяц</button></section>
-        <section class="panel settings-panel"><h2>Хранилище</h2><dl><div><dt>Тип базы</dt><dd>SQLite</dd></div><div><dt>Версия схемы</dt><dd id="schema">—</dd></div><div><dt>Расположение (Windows)</dt><dd>%LOCALAPPDATA%\HomeBills</dd></div><div><dt>Облачная синхронизация</dt><dd>Не используется</dd></div></dl></section>
+        <section class="panel settings-panel"><h2>Хранилище</h2><p>Home Bills <span id="version">0.8.1</span> · Локальный режим</p><dl><div><dt>Тип базы</dt><dd>SQLite</dd></div><div><dt>Версия схемы</dt><dd id="schema">—</dd></div><div><dt>Расположение (Windows)</dt><dd>%LOCALAPPDATA%\HomeBills</dd></div><div><dt>Облачная синхронизация</dt><dd>Не используется</dd></div></dl></section>
         <section class="panel settings-panel"><h2>Старые браузерные профили</h2><p>Личные кабинеты больше не открываются из Home Bills. По желанию удалите только четыре старых изолированных профиля Home Bills. Обычные профили Edge, база и PDF не затрагиваются. Закройте Edge и его фоновые процессы.</p><button class="secondary" id="legacy-clean">Удалить старые профили</button></section>
         <dialog id="legacy-dialog" aria-labelledby="legacy-title"><form id="legacy-form"><h2 id="legacy-title">Удалить старые изолированные профили?</h2><p>Локальные данные входа и кэш в этих профилях будут удалены необратимо. Введите <strong>УДАЛИТЬ ПРОФИЛИ</strong>.</p><label class="field">Подтверждение<input id="legacy-text" autocomplete="off" required></label><div class="dialog-actions"><button type="button" class="secondary" id="legacy-cancel">Отмена</button><button type="submit" class="danger-button" id="legacy-submit" disabled>Удалить</button></div></form></dialog>
         <section class="panel settings-panel"><h2>Целостность хранилища</h2><p class="muted">Локальная проверка SQLite и ссылок, без изменения записей. База и резервные копии не зашифрованы.</p><button id="check-integrity" class="secondary">Проверить базу</button><p id="integrity-status" role="status"></p></section>

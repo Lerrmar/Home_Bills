@@ -15,13 +15,16 @@ const reset = el<HTMLButtonElement>('reset-period');
 const status = el<HTMLDivElement>('status');
 let state: AppState | undefined;
 let busy = false;
-function report(message: string, type = '') { status.textContent = message; status.className = ['status',type].filter(Boolean).join(' '); }
+function report(message: string, type = '') { status.textContent = message; status.className = ['status',type].filter(Boolean).join(' ');status.hidden=message.startsWith('Локальное хранилище готово')||message.startsWith('Настройки сохранены.')||message.startsWith('Сохраняем настройки'); }
 function setControls() { const disabled = busy || !state; period.disabled = disabled; themeGroup.disabled = disabled; reset.disabled = disabled; el<HTMLButtonElement>("reset-database").disabled=disabled; }
 function render() {
  if (!state) return;
  const p = state.preferences;
  document.documentElement.dataset.theme = p.theme;
  period.value = p.period || state.currentPeriod;
+ const date=new Date(period.value+'-01T12:00:00');
+ const month=date.toLocaleString('ru-RU',{month:'long'});
+ el('month-name').textContent=month[0].toUpperCase()+month.slice(1)+' '+period.value.slice(0,4);
  el('version').textContent = state.version;
  el('schema').textContent = String(state.schemaVersion);
  document.querySelectorAll<HTMLInputElement>('input[name=theme]').forEach(x => x.checked = x.value === p.theme);
@@ -31,6 +34,7 @@ const bridge = () => window.go?.app?.Service;
 function switchPage(page: string) {
  if (!['overview','settings','catalog','documents','payments','notifications','analytics','meters'].includes(page)) return;
  for (const id of ['overview','settings','catalog','documents','payments','notifications','analytics','meters']) el(id).hidden = id !== page;
+ el('month-tools').hidden=page!=='overview';
  if(page==='settings')void loadBackground();
  if(page==='meters')void refreshMeters();
  if(page==='analytics')void refreshAnalytics();
@@ -56,7 +60,14 @@ for (const input of document.querySelectorAll<HTMLInputElement>('input[name=them
 reset.addEventListener('click',()=> { if (state) void save({...state.preferences,period:''}); });
 for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) button.addEventListener('click',()=>switchPage(button.dataset.page ?? ''));
 el('import-watch-settings').addEventListener('click',()=>switchPage('settings'));
-el('overview-import').addEventListener('click',()=>switchPage('documents'));
+el('overview-import').onclick=()=>{if(!workActive()){switchPage('documents');el('import-files').click()}};
+for(const [id,delta] of [['prev-month',-1],['next-month',1]] as const)el(id).onclick=()=>{
+ if(!state||busy||period.disabled)return;
+ const date=new Date(period.value+'-01T12:00:00');date.setMonth(date.getMonth()+delta);
+ if(date.getFullYear()<1||date.getFullYear()>9999)return;
+ period.value=String(date.getFullYear()).padStart(4,'0')+'-'+String(date.getMonth()+1).padStart(2,'0');
+ period.dispatchEvent(new Event('change'));
+};
 const resetDialog=el<HTMLDialogElement>('reset-dialog'), resetInput=el<HTMLInputElement>('reset-confirm-text'), resetSubmit=el<HTMLButtonElement>('reset-submit');
 let resetting=false;
 let watch:WatchSettings={folder:'',enabled:false,intervalSeconds:60};

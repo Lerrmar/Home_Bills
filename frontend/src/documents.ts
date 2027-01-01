@@ -107,7 +107,16 @@ function renderPaymentQR(d:DocumentRow,slot:HTMLElement){
   const button=node('button','','qr-open');button.type='button';button.title='Увеличить QR';button.append(img);button.addEventListener('click',()=>{el<HTMLImageElement>('large-qr').src=img.src;el('large-qr-details').textContent=(prop(d.propertyId)?.name??'Объект')+' · '+fmt(d.amount);el<HTMLDialogElement>('qr-dialog').showModal();});slot.append(button,node('small','QR из PDF · '+fmt(d.amount),'muted'));
  }).catch(()=>{if(slot.isConnected)slot.textContent='Не удалось отобразить QR. Откройте PDF.';});
 }
+const billMoney=(n:number)=> (n/100).toLocaleString('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:n%100?2:0});
+function setKitten(mood:string){
+ const cat=el('kitten');cat.dataset.mood=mood;
+ cat.title='Квитантик '+({sleep:'отдыхает',review:'проверяет квитанции',paid:'радуется оплате',mail:'принёс квитанцию'}[mood]??'');
+ cat.setAttribute('aria-label',cat.title);
+}
 function renderOverview(){
+ for(const id of ['review','paid','zero']){el(id+'-rows').replaceChildren();el(id+'-ticket').hidden=true;}
+ el('bill-progress').hidden=true;setKitten('sleep');
+
  if(!ready){el('overview-paid').textContent='—';el('overview-remaining').textContent='—';el('overview-sum').textContent='—';el('overview-missing').textContent='—';el('document-total').textContent='—';el('overview-pending').textContent='Архив недоступен';el('overview-sum-note').textContent='Нет данных';el('overview-rows').replaceChildren();el('overview-warning').textContent='Не удалось загрузить локальную базу.';return;}
  const month=el<HTMLInputElement>('period').value,p=el<HTMLSelectElement>('overview-property').value,v=el<HTMLSelectElement>('overview-provider').value;
  const matches=(propertyId:number|null,providerId:number|null)=>(!p||String(propertyId)===p)&&(!v||String(providerId)===v);
@@ -117,37 +126,54 @@ function renderOverview(){
  const rows=el('overview-rows');rows.replaceChildren();
  let total=0,known=0,missing=0,pending=0,paidTotal=0,remainingTotal=0,excessTotal=0;
  const accounts=catalog.accounts.filter(a=>matches(a.propertyId,a.providerId)&&(a.active&&prop(a.propertyId)?.active&&provider(a.providerId)?.active||docs.some(d=>d.accountId===a.id)));
- const sections=new Map<number,HTMLElement>();
- for(const a of accounts){
-  if(!sections.has(a.providerId)){
-   const section=node('section','','provider-group');const count=accounts.filter(x=>x.providerId===a.providerId).length;
-   section.append(node('h3',(provider(a.providerId)?.name??'Поставщик')+' · '+count+' ЛС','provider-group-title'));rows.append(section);sections.set(a.providerId,section);
-  }
+ el('bill-filters').querySelector('summary')!.textContent=p||v?'Фильтры •':'Фильтры';
+ for(const a of accounts.sort((x,y)=>x.providerId-y.providerId)){
   const ds=docs.filter(d=>d.accountId===a.id);
   const chosen=ds.length===1?ds[0]:ds.find(d=>d.preferred);
   const valid=chosen?.confirmed&&chosen.amount!==null;
   if(valid){total+=Math.max(0,chosen!.amount!);known++;paidTotal+=paidFor(a.id,month);remainingTotal+=remainingFor(chosen!);excessTotal+=excessFor(chosen!);}
   else if(ds.length)pending++;else missing++;
-  const r=node('div','','catalog-row doc-row payment-card'),info=node('div','','row-info'),buttons=node('div','','row-actions'),qr=node('div','','payment-qr');
-  info.append(node('div',prop(a.propertyId)?.name??'Объект','row-title'));
-  if(prop(a.propertyId)?.address&&prop(a.propertyId)?.address!==prop(a.propertyId)?.name)info.append(node('div',prop(a.propertyId)!.address,'muted row-detail'));
-  info.append(node('div','ЛС '+a.number+(a.label?' · '+a.label:''),'muted row-detail'));
-  info.append(node('div',!ds.length?'Нет квитанции':valid?'К оплате: '+fmt(chosen!.amount)+(chosen!.accrued!==null?' · Начислено: '+fmt(chosen!.accrued):''):ds.length>1&&!chosen?'Несколько версий — выберите актуальную':'Требуется проверка','row-detail'));
-  if(valid){const st=statusFor(chosen!);info.append(node('div',st.text+' · внесено '+fmt(st.paid)+' · осталось '+fmt(st.remaining)+(excessFor(chosen!)?' · сверх суммы '+fmt(excessFor(chosen!)):''),'payment-state '+st.cls));buttons.append(action(st.remaining?'Оплачено':'Записать платёж',()=>openPayment(chosen!),true));info.append(node('small',chosen!.confirmationSource==='automatic'?'Автосверено: текст PDF + QR':'Подтверждено вручную','muted'));renderPaymentQR(chosen!,qr);}
-  else if(paidFor(a.id,month)>0){info.append(node('div','Внесено '+fmt(paidFor(a.id,month))+' · нет подтверждённой версии для расчёта остатка','qr-warning'));}
-  if(ds.some(d=>qrWarnings(d).length))info.append(node('div','⚠ Есть расхождения QR','qr-warning'));
-  if(ds.length>1)info.append(node('small','Версий: '+ds.length,'muted'));
-  for(const d of ds){buttons.append(action(ds.length>1?'PDF №'+d.id:'PDF',()=>void openPreview(d)),action(ds.length>1?'Проверить №'+d.id:'Проверить',()=>openLink(d)));}
-  info.append(node('div','Автопроверка оплаты: не подключена','auto-check muted'));
-  if(qr.childNodes.length)r.append(qr);r.append(info,buttons);sections.get(a.providerId)!.append(r);
+  const due=valid?chosen!.amount!:0,paid=paidFor(a.id,month),left=valid?remainingFor(chosen!):0;
+  const group=!valid?'review':due<=0?'zero':left?'overview':'paid';
+  const r=node('article','','bill '+group),info=node('div','','bill-info'),buttons=node('div','','bill-actions'),qr=node('div','','payment-qr');
+  info.append(node('strong',provider(a.providerId)?.name??'Поставщик'),node('div',prop(a.propertyId)?.name??'Объект'),node('small','ЛС '+a.number+(a.label?' · '+a.label:'')));
+  if(!valid)info.append(node('div',!ds.length?'Нет квитанции':ds.length>1&&!chosen?'Выберите актуальную версию':'Требуется проверка','attention'));
+  if(paid&&(!valid||paid!==due))info.append(node('div','Внесено '+fmt(paid)+(valid&&excessFor(chosen!)?' · сверх суммы '+fmt(excessFor(chosen!)):'')));
+  if(ds.some(d=>qrWarnings(d).length))info.append(node('div','Есть расхождения QR','qr-warning'));
+  if(group==='overview')renderPaymentQR(chosen!,qr);
+  if(qr.childNodes.length)r.append(qr);
+  if(group==='paid')r.append(node('span','✓','paid-check'));
+  r.append(info);
+  if(valid)r.append(node('strong',billMoney(left||due),'bill-price'));
+  if(left)buttons.append(action('Оплачено',()=>openPayment(chosen!)));
+  if(ds.length){
+   const details=node('details','','bill-more'),body=node('div','','bill-detail');
+   details.append(node('summary','Подробнее'));
+   if(prop(a.propertyId)?.address)body.append(node('div',prop(a.propertyId)!.address));
+   if(valid){
+    body.append(node('div','По PDF '+fmt(due)+' · начислено '+fmt(chosen!.accrued)+' · остаток '+fmt(left)),
+     node('div',chosen!.confirmationSource==='automatic'?'Автосверено по тексту и QR':'Подтверждено вручную'));
+    if(!left)body.append(action('Записать платёж',()=>openPayment(chosen!)));
+   }
+   body.append(node('div','Автопроверка оплаты не подключена'));
+   for(const d of ds)body.append(action(ds.length>1?'PDF №'+d.id:'PDF',()=>void openPreview(d)),action(ds.length>1?'Проверить №'+d.id:'Проверить',()=>openLink(d)));
+   details.append(body);r.append(details);
+  }
+  if(buttons.childNodes.length)r.append(buttons);
+  if(group!=='overview')el(group+'-ticket').hidden=false;
+  el(group+'-rows').append(r);
  }
- if(!accounts.length)rows.append(node('p','Нет лицевых счетов. Добавьте PDF-квитанции или создайте ЛС вручную.','list-empty'));
+ if(!rows.childNodes.length)rows.append(node('p',!accounts.length?'Добавьте PDF, чтобы увидеть счета за месяц.':'Нет подтверждённых сумм к оплате.','list-empty'));
  const globalUnknown=documents.filter(d=>d.active&&(!d.period||(!d.accountId&&d.period===month))).length;
  const incomplete=missing+pending+Math.max(unresolved.length,globalUnknown);
- el('overview-sum').textContent=known?fmt(total):'—';
- el('overview-paid').textContent=known?fmt(paidTotal):'—';
- el('overview-remaining').textContent=known?fmt(remainingTotal):'—';
- el('overview-remaining-note').textContent=(incomplete?'Неполная сумма · ':'')+(excessTotal?'Сверх сумм PDF: '+fmt(excessTotal):'Не баланс поставщика');
+ el('overview-sum').textContent=known?billMoney(total):'—';
+ el('overview-paid').textContent=known?billMoney(paidTotal):'—';
+ el('overview-remaining').textContent=known?billMoney(remainingTotal):'—';
+ el('overview-remaining').classList.toggle('long-sum',billMoney(remainingTotal).length>9);
+ const progress=el<HTMLProgressElement>('bill-progress');
+ if(total>0){progress.hidden=false;progress.value=100*(total-remainingTotal)/total}
+ setKitten(pending||globalUnknown?'review':remainingTotal?'mail':known&&!missing&&total>0?'paid':'sleep');
+ el('overview-remaining-note').textContent=[incomplete?'Неполные данные':'',excessTotal?'Сверх сумм PDF '+fmt(excessTotal):''].filter(Boolean).join(' · ');
  el('overview-sum-note').textContent=(incomplete?'Неполная сумма · ':'')+'Подтверждённых ЛС: '+known;
  el('overview-missing').textContent=String(missing);
  el('document-total').textContent=String(docs.length);
@@ -222,7 +248,7 @@ async function runImport(fn:()=>Promise<Report>){
 async function recognizeIDs(ids:number[],retry=false,selectPeriod=true){
  let failed=0;
  for(let i=0;i<ids.length;i++){
-  reportStatus('Распознаём PDF '+(i+1)+' / '+ids.length+'…');
+  setKitten('review');reportStatus('Распознаём PDF '+(i+1)+' / '+ids.length+'…');
   let result:{text:string;meterText:string;status:string;codes:QRInput[]}={text:'',meterText:'',status:'error',codes:[]};
   try{result=await extractPDF(await getService()!.PreviewDocument(ids[i]),png=>getService()!.DecodeQRImage(png));}catch{/* manual fallback */}
   try{const svc=getService()!;if(retry)await svc.RetryDraftQR(ids[i],result.text,result.status,result.codes);else await svc.RecognizeDocumentQR(ids[i],result.text,result.status,result.codes);if(result.meterText&&result.meterText!==result.text)await svc.RecognizeMeters(ids[i],result.meterText);}catch{failed++;}
