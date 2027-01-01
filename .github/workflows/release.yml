@@ -83,10 +83,11 @@ jobs:
             go test -count=1 -v . -run '^TestSaveUpdateWindows$'
             if ($LASTEXITCODE) { throw 'Native atomic save failed' }
             ./packaging/smoke.ps1 -PreviousSetup (Join-Path $dir.FullName 'HomeBills-0.9.14-setup-win64.exe') -PreviousVersion '0.9.14'
-          } elseif ($env:HB_VERSION -eq '0.9.14' -and $env:GITHUB_EVENT_NAME -ne 'pull_request') {
+          } elseif ($env:HB_VERSION -in @('0.9.14','0.9.15') -and $env:GITHUB_EVENT_NAME -ne 'pull_request') {
             # Read-only CI credentials are never included in the application.
-            $oldTag = 'v0.9.13.1'
-            $oldFile = 'HomeBills-0.9.13.1-setup-win64.exe'
+            $oldVersion = if ($env:HB_VERSION -eq '0.9.15') { '0.9.14.2' } else { '0.9.13.1' }
+            $oldTag = "v$oldVersion"
+            $oldFile = "HomeBills-$oldVersion-setup-win64.exe"
             $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$oldTag"
             if ($LASTEXITCODE) { throw 'Previous published release unavailable' }
             $old = $json | ConvertFrom-Json
@@ -98,7 +99,7 @@ jobs:
             $previous = Get-Item (Join-Path $dir.FullName $oldFile)
             $digest = "sha256:$((Get-FileHash $previous.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
             if ($previous.Length -ne $asset[0].size -or $digest -ne $asset[0].digest) { throw 'Previous installer digest mismatch' }
-            ./packaging/smoke.ps1 -PreviousSetup $previous.FullName -PreviousVersion '0.9.13.1'
+            ./packaging/smoke.ps1 -PreviousSetup $previous.FullName -PreviousVersion $oldVersion
           } else {
             ./packaging/smoke.ps1
           }
@@ -150,7 +151,7 @@ jobs:
             gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA" | Out-Null
             if ($LASTEXITCODE) { throw 'Tag creation failed (existing tags are never moved)' }
           }
-          gh release create $tag @files --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "Home Bills $tag" --notes "Windows x64. Explicit update; close Home Bills before setup. Local database and PDF stay on your computer. Verify SHA256SUMS.txt. Unsigned installer."
+          gh release create $tag @files --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --title "Home Bills $tag" --notes "Windows x64. Explicit update; close Home Bills before setup. Local database and PDF stay on your computer. Verify SHA256SUMS.txt. Unsigned installer. Changes: https://github.com/Lerrmar/Home_Bills/blob/$tag/CHANGELOG.md . "
           if ($LASTEXITCODE) { throw 'Draft creation failed' }
           $json = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100"
           if ($LASTEXITCODE) { throw 'Could not verify release metadata' }
