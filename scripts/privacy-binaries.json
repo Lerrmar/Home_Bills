@@ -68,6 +68,9 @@
   "docs/audit/visual-evidence/overview-style.jpg": [
     "955ed9138d3d89f90e214e76b57a8bd9e009ff08c88b6a210ea7fdb2377d036c"
   ],
+  "docs/guide/boosty-kvitan.png": [
+    "2cabdc0db30beb1f2347c4dda4f70e7ca975079ae5559f49c73d9ebe9ebab429"
+  ],
   "docs/guide/first-run.jpg": [
     "861ed0a757cd021e4f991112052c64c76c9b58dd96b2dc1a9eb37f8119717eaa"
   ],
@@ -91,7 +94,8 @@
     "95e9688ae729684775445eb1310fb6fb631b6feda52274266b01987e94480670",
     "d73002fa8a7b21b714a7632faff01f56212d4c56b243f5946d40b787df958af4",
     "3766789527bd80c975c8ad81654897dc240609b6e3e02317373243f94cdf6949",
-    "c9923aea6c4499daa25ffed18aa6042789bf8dc619d30df6c1ba763d3596107c"
+    "c9923aea6c4499daa25ffed18aa6042789bf8dc619d30df6c1ba763d3596107c",
+    "0afed04c767f1fa88b91736031d1009f33fcd13f05d219111a474baae8b759ce"
   ],
   "packaging/HomeBills.ico": [
     "ef32ac7de64974646868d012e8d18a7b46e48191e5e9bcfc054f55d2d1d7484b"
