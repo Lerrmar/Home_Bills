@@ -7,5 +7,5 @@
   "frontend:dev:watcher": "npm run watch",
   "frontend:dev:serverUrl": "",
   "author": {"name": "Lerrmar"},
-  "info": {"companyName": "Home Bills", "productName": "Home Bills", "productVersion": "0.9.16", "comments": "Локальный кабинет коммунальных квитанций"}
+  "info": {"companyName": "Home Bills", "productName": "Home Bills", "productVersion": "1.0.0", "comments": "Локальный кабинет коммунальных квитанций"}
 }

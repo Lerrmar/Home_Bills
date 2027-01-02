@@ -4,7 +4,7 @@
 
 **[Скачать Home Bills — последний выпуск](https://github.com/Lerrmar/Home_Bills/releases/latest)** · [Руководство пользователя](docs/guide/README.md) · [Все выпуски](https://github.com/Lerrmar/Home_Bills/releases)
 
-0.9.16 — промежуточная версия для проверки владельцем перед 1.0.0. Иллюстрации ниже показывают интерфейс на синтетических данных.
+1.0.0 — первый стабильный выпуск Home Bills. Иллюстрации ниже показывают интерфейс на синтетических данных.
 
 ![Обзор Home Bills, светлая тема, вымышленные данные](docs/guide/overview-light.jpg)
 

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const Version = "0.9.16"
+const Version = "1.0.0"
 
 // Preferences contains UI choices only; it never stores personal or payment data.
 type Preferences struct {

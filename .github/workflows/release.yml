@@ -106,9 +106,9 @@ jobs:
             go test -count=1 -v . -run '^TestSaveUpdateWindows$'
             if ($LASTEXITCODE) { throw 'Native atomic save failed' }
             ./packaging/smoke.ps1 -PreviousSetup (Join-Path $dir.FullName 'HomeBills-0.9.14-setup-win64.exe') -PreviousVersion '0.9.14'
-          } elseif ($env:HB_VERSION -in @('0.9.14','0.9.15','0.9.16') -and $env:GITHUB_EVENT_NAME -ne 'pull_request') {
+          } elseif ($env:HB_VERSION -in @('0.9.14','0.9.15','0.9.16','1.0.0') -and $env:GITHUB_EVENT_NAME -ne 'pull_request') {
             # Read-only CI credentials are never included in the application.
-            $oldVersion = if ($env:HB_VERSION -eq '0.9.16') { '0.9.15' } elseif ($env:HB_VERSION -eq '0.9.15') { '0.9.14.2' } else { '0.9.13.1' }
+            $oldVersion = if ($env:HB_VERSION -eq '1.0.0') { '0.9.16' } elseif ($env:HB_VERSION -eq '0.9.16') { '0.9.15' } elseif ($env:HB_VERSION -eq '0.9.15') { '0.9.14.2' } else { '0.9.13.1' }
             $oldTag = "v$oldVersion"
             $oldFile = "HomeBills-$oldVersion-setup-win64.exe"
             $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$oldTag"
