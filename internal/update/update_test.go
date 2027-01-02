@@ -251,9 +251,15 @@ func TestPublicReleaseDownload(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	o, e := Check(ctx, Client(), "0.9.13")
-	if e != nil || !o.Downloadable || o.Version != "0.9.14" {
-		t.Fatalf("expected public 0.9.14: %s %v", o.Version, e)
+	current, expected := os.Getenv("HB_TEST_PUBLIC_CURRENT"), os.Getenv("HB_TEST_PUBLIC_EXPECTED")
+	old, okOld := version(current)
+	next, okNext := version(expected)
+	if !okOld || !okNext || !newer(next, old) || strings.HasPrefix(expected, "v") {
+		t.Fatal("set HB_TEST_PUBLIC_CURRENT and HB_TEST_PUBLIC_EXPECTED to explicit increasing versions (expected without v)")
+	}
+	o, e := Check(ctx, Client(), current)
+	if e != nil || !o.Downloadable || o.Version != expected {
+		t.Fatalf("expected public %s: %s %v", expected, o.Version, e)
 	}
 	f, e := os.OpenFile(filepath.Join(folder, o.Filename()), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if e != nil {

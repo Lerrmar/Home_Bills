@@ -29,7 +29,10 @@ function render(){
  const badge=el('notice-badge');badge.textContent=String(count);badge.hidden=count===0;
  el('notice-summary').textContent=count+' непрочитанных · '+data.items.filter(n=>!n.resolvedAt).length+' активных';
  el<HTMLButtonElement>('notice-read-all').disabled=!ready||mutating||count===0;
- const list=el('notice-list'),focus=(document.activeElement as HTMLElement|null)?.dataset.noticeControl;list.replaceChildren();
+ const list=el('notice-list'),active=document.activeElement as HTMLElement|null;
+ const focus=active&&list.contains(active)?active.dataset.noticeControl:undefined;
+ const focusKey=active&&list.contains(active)?active.dataset.noticeKey:undefined;
+ const hadFocus=!!active&&list.contains(active);list.replaceChildren();
  const unread=el<HTMLInputElement>('notice-unread').checked,history=el<HTMLInputElement>('notice-history').checked;
  const shown=data.items.filter(n=>(!n.resolvedAt||history)&&(!unread||(!n.readAt&&!n.resolvedAt)||Boolean(n.resolvedAt&&history)));
  if(!shown.length)list.append(make('p',ready?'Нет уведомлений по выбранному фильтру.':'Загрузка уведомлений…','list-empty'));
@@ -37,11 +40,18 @@ function render(){
  for(const n of slice.rows){
   const row=make('div','','catalog-row'),info=make('div','','row-info'),actions=make('div','','row-actions');
   info.append(make('strong',labels[n.kind]+(n.resolvedAt?' · устранено':''),!n.readAt&&!n.resolvedAt?'notice-unread':''),make('div',n.detail,'row-detail'),make('div',[n.period,new Date(n.createdAt).toLocaleDateString('ru-RU'),n.readAt?'Прочитано':''].filter(Boolean).join(' · '),'muted'));
-  if(!n.readAt&&!n.resolvedAt){const b=make('button','Прочитано','secondary');b.disabled=mutating;b.onclick=()=>void mark(n.key);actions.append(b);}
-  const target=noticeTarget(n);if(target){const b=make('button',target.page==='overview'?'Открыть счёт':'Открыть квитанцию','secondary');b.onclick=()=>navigate(target);actions.append(b);}
+  if(!n.readAt&&!n.resolvedAt){const b=make('button','Прочитано','secondary');b.dataset.noticeKey=n.key;b.dataset.noticeControl='read';b.disabled=mutating;b.onclick=()=>void mark(n.key);actions.append(b);}
+  const target=noticeTarget(n);if(target){const b=make('button',target.page==='overview'?'Открыть счёт':'Открыть квитанцию','secondary');b.dataset.noticeKey=n.key;b.dataset.noticeControl='open';b.onclick=()=>navigate(target);actions.append(b);}
   row.append(info,actions);list.append(row);
  }
- if(shown.length>50){const bar=make('div','','group-pager');for(const [label,step,off] of [['Предыдущие уведомления',-1,page===0],['Следующие уведомления',1,page===slice.last]] as const){const b=make('button',label,'secondary');b.type='button';b.disabled=off;b.dataset.noticeControl=String(step);b.onclick=()=>{page+=step;render();};bar.append(b);}const caption=make('span',(slice.start+1)+'–'+slice.end+' из '+shown.length,'muted');caption.setAttribute('aria-live','polite');bar.insertBefore(caption,bar.lastChild);list.append(bar);if(focus){const buttons=[...bar.querySelectorAll('button')];(buttons.find(b=>b.dataset.noticeControl===focus&&!b.disabled)??buttons.find(b=>!b.disabled))?.focus({preventScroll:true});}}
+ if(shown.length>50){const bar=make('div','','group-pager');for(const [label,step,off] of [['Предыдущие уведомления',-1,page===0],['Следующие уведомления',1,page===slice.last]] as const){const b=make('button',label,'secondary');b.type='button';b.disabled=off;b.dataset.noticeControl=String(step);b.onclick=()=>{page+=step;render();};bar.append(b);}const caption=make('span',(slice.start+1)+'–'+slice.end+' из '+shown.length,'muted');caption.setAttribute('aria-live','polite');bar.insertBefore(caption,bar.lastChild);list.append(bar); }
+ if(hadFocus&&!el('notifications').hidden){
+  const buttons=[...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+  const exact=buttons.find(b=>b.dataset.noticeKey===focusKey&&b.dataset.noticeControl===focus);
+  const sameRow=focusKey&&buttons.find(b=>b.dataset.noticeKey===focusKey);
+  const siblingPager=!focusKey&&buttons.find(b=>!b.dataset.noticeKey);
+  (exact||sameRow||siblingPager||buttons[0]||el('notice-refresh')).focus({preventScroll:true});
+ }
 }
 function renderRule(){
  const id=Number(el<HTMLSelectElement>('rule-account').value);

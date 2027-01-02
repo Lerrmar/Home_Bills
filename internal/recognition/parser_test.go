@@ -1,6 +1,9 @@
 package recognition
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSupportedLayouts(t *testing.T) {
 	cases := []struct {
@@ -89,5 +92,25 @@ func TestMalformedPrintedValuesRemainUnknown(t *testing.T) {
 		if r.Amount != nil || r.Status == "recognized" {
 			t.Fatal("ambiguous full field accepted", body, r)
 		}
+	}
+}
+
+func TestLatePrintedTotals(t *testing.T) {
+	gap := strings.Repeat("\nСлужебная строка", 60)
+	for _, c := range []struct{ name, base, same, bad, malformed string }{
+		{"Resident", "Resident ID\nЛ/с 00001\nНачислено за Ноябрь 2026 123,45\nВсего к оплате 456р 78к", "Начислено за Ноябрь 2026 123,45\nВсего к оплате 456р 78к", "Всего к оплате 457р 78к", "Начислено за Ноябрь 2026 123,4"},
+		{"EPD", "АО ЕИРЦ ЛО\nСЧЁТ НА ОПЛАТУ ПО ЛС 00001 Ноябрь 2026\nНачислено за период: 123,45 руб.\nИтого к оплате за ЖКУ: 456,78 руб.", "Начислено за период: 123,45 руб.\nИтого к оплате за ЖКУ: 456,78 руб.", "Начислено за период: 124,45 руб.", "Итого к оплате за ЖКУ: неизвестно"},
+		{"RKS", "ООО РКС-энерго\nза ноябрь 2026г.\nЛицевой счет: 00001\nСумма к оплате\n456,78 руб\nДата последней оплаты Сумма к оплате, руб\nэл.энергия Пени,%\n12,34 12,34 01.11.2026 123,45 0,00 456,78", "Сумма к оплате\n456,78 руб\nДата последней оплаты Сумма к оплате, руб\nэл.энергия Пени,%\n12,34 12,34 01.11.2026 123,45 0,00 456,78", "Сумма к оплате\n999,00 руб", "Дата последней оплаты Сумма к оплате, руб\nэл.энергия Пени,%\nнеизвестно"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if r := Parse(c.base + gap + "\n" + c.same); r.Amount == nil || *r.Amount != 45678 || r.Accrued == nil || *r.Accrued != 12345 || r.Status != "recognized" {
+				t.Fatalf("identical repeat rejected: %+v", r)
+			}
+			for _, tail := range []string{c.bad, c.malformed} {
+				if r := Parse(c.base + gap + "\n" + tail); r.Amount != nil || r.Status == "recognized" {
+					t.Fatalf("ambiguous late money accepted: %+v", r)
+				}
+			}
+		})
 	}
 }

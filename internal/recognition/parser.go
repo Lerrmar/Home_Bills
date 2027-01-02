@@ -40,21 +40,6 @@ func cents(s string) *int64 {
 	}
 	return &n
 }
-func amount(text, pattern string) *int64 {
-	return cents(unique(text, pattern, func(m []string) string {
-		p := cents(m[1])
-		if p == nil {
-			return ""
-		}
-		n := *p
-		sign := ""
-		if n < 0 {
-			sign = "-"
-			n = -n
-		}
-		return sign + strconv.FormatInt(n/100, 10) + "." + strconv.FormatInt(100+n%100, 10)[1:]
-	}))
-}
 
 // Read each explicitly labelled amount in full, including malformed repeats.
 // Missing fields are distinct from present but ambiguous values.
@@ -133,6 +118,64 @@ func residentPayable(header, period string, accrued *int64) *int64 {
 	return result
 }
 
+// Read each explicitly labelled RKS block, not just its first occurrence.
+// Keep the supported layout: boxed total within eight lines, and the exact
+// detail row two lines after its header. A malformed or conflicting repeat
+// cannot supply reliable money fields even when the QR matches one value.
+func rksAmounts(text string) (payable, accrued *int64) {
+	lines := strings.Split(text, "\n")
+	boxed := regexp.MustCompile("^ *" + money + " *руб\\.? *$")
+	detail := regexp.MustCompile(`^[^\n]*[0-9]{2}\.[0-9]{2}\.[0-9]{4} +` + money + ` +` + money + ` +` + money + ` *$`)
+	const boxLabel = "сумма к оплате"
+	const rowLabel = "дата последней оплаты сумма к оплате, руб"
+	var row *[3]int64
+	for i, line := range lines {
+		switch strings.TrimSpace(line) {
+		case boxLabel:
+			var value *int64
+			for j := i + 1; j < len(lines) && j <= i+8; j++ {
+				label := strings.TrimSpace(lines[j])
+				if label == boxLabel || label == rowLabel {
+					break
+				}
+				if m := boxed.FindStringSubmatch(lines[j]); m != nil {
+					value = cents(m[1])
+					break
+				}
+			}
+			if value == nil || payable != nil && *payable != *value {
+				return nil, nil
+			}
+			payable = value
+		case rowLabel:
+			if i+2 >= len(lines) {
+				return nil, nil
+			}
+			m := detail.FindStringSubmatch(lines[i+2])
+			if len(m) != 4 {
+				return nil, nil
+			}
+			x, y, z := cents(m[1]), cents(m[2]), cents(m[3])
+			if x == nil || y == nil || z == nil || *x+*y > domain.MaxAmount || *x+*y < -domain.MaxAmount {
+				return nil, nil
+			}
+			current := [3]int64{*x, *y, *z}
+			if row != nil && *row != current {
+				return nil, nil
+			}
+			row = &current
+		}
+	}
+	if row != nil {
+		if payable != nil && *payable != row[2] {
+			return nil, nil
+		}
+		n := row[0] + row[1]
+		accrued = &n
+	}
+	return payable, accrued
+}
+
 func Parse(text string) domain.Recognition {
 	r := domain.Recognition{Status: "manual"}
 	if len(text) > 2000000 {
@@ -165,14 +208,14 @@ func Parse(text string) domain.Recognition {
 	switch r.Provider {
 	case "residentid":
 		r.Account = unique(header, `л/с +([0-9]+)`, first)
-		periodText = unique(header, `начислено за +([^\n]+)`, first)
-		r.Accrued, present = printedAmount(header, `начислено за +[а-я]+ +[0-9]{4}`)
+		periodText = unique(t, `(?m)^ *начислено за +([а-я]+ +[0-9]{4})(?: |$)`, first)
+		r.Accrued, present = printedAmount(t, `начислено за +[а-я]+ +[0-9]{4}`)
 		malformedAccrued = present && r.Accrued == nil
 	case "epd47":
 		r.Account = unique(header, `счет на оплату по лс +([0-9]+)`, first)
 		periodText = unique(header, `счет на оплату по лс +[0-9]+ +([^\n]+)`, first)
-		r.Amount, _ = printedAmount(header, `итого к оплате за жку *:`)
-		r.Accrued, present = printedAmount(header, `начислено за период *:`)
+		r.Amount, _ = printedAmount(t, `итого к оплате за жку *:`)
+		r.Accrued, present = printedAmount(t, `начислено за период *:`)
 		malformedAccrued = present && r.Accrued == nil
 	case "rtk":
 		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
@@ -183,22 +226,7 @@ func Parse(text string) domain.Recognition {
 	case "rks":
 		r.Account = unique(header, `лицевой счет *: +([0-9]+)`, first)
 		periodText = unique(header, `(?m)^за +([^\n]+)`, first)
-		// Large boxed total is separate from the label in the PDF text layer.
-		r.Amount = amount(header, `(?m)^сумма к оплате *\n(?:[^\n]*\n){0,7}? *`+money+` *руб\.? *$`)
-		// In the supported layout, the row after the date-of-payment header ends
-		// with current electricity charge, penalties and the payable total.
-		// Confirm the two printed totals agree, otherwise leave payable unknown.
-		row := regexp.MustCompile(`(?m)^дата последней оплаты сумма к оплате, руб *\n[^\n]*\n[^\n]*[0-9]{2}\.[0-9]{2}\.[0-9]{4} +` + money + ` +` + money + ` +` + money + ` *$`).FindStringSubmatch(t)
-		if len(row) == 4 {
-			x, y, z := cents(row[1]), cents(row[2]), cents(row[3])
-			if x != nil && y != nil && *x+*y <= domain.MaxAmount && *x+*y >= -domain.MaxAmount {
-				n := *x + *y
-				r.Accrued = &n
-			}
-			if z != nil && r.Amount != nil && *z != *r.Amount {
-				r.Amount = nil
-			}
-		}
+		r.Amount, r.Accrued = rksAmounts(t)
 	}
 	for i, m := range months {
 		v := unique(periodText, m+` +([0-9]{4})`, first)
@@ -214,7 +242,7 @@ func Parse(text string) domain.Recognition {
 		}
 	}
 	if r.Provider == "residentid" {
-		r.Amount = residentPayable(header, r.Period, r.Accrued)
+		r.Amount = residentPayable(t, r.Period, r.Accrued)
 	}
 	if r.Provider == "rtk" {
 		// Keep full-text conflicting repeats out of the automatic path.

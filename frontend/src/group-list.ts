@@ -56,6 +56,6 @@ export class GroupList<T>{
    }
    root.append(item);
   }
-  if(focus){const target=Array.from(root.querySelectorAll<HTMLElement>('[data-group-control]')).find(n=>n.dataset.groupControl===focus);if(target&&!target.matches(':disabled'))target.focus({preventScroll:true});else root.querySelector<HTMLElement>('.group-heading[aria-expanded=true],.group-heading')?.focus({preventScroll:true});}
+  if(focus){const enabled=Array.from(root.querySelectorAll<HTMLElement>('[data-group-control]:not(:disabled)'));const target=enabled.find(n=>n.dataset.groupControl===focus);const opposite=focus==='rows-next'?'rows-prev':focus==='rows-prev'?'rows-next':focus==='groups-next'?'groups-prev':focus==='groups-prev'?'groups-next':'';const fallback=enabled.find(n=>opposite&&n.dataset.groupControl===opposite)??root.querySelector<HTMLElement>('.group-heading[aria-expanded=true]:not(:disabled)')??root.querySelector<HTMLElement>('.group-heading:not(:disabled)');(target??fallback)?.focus({preventScroll:true});}
  }
 }

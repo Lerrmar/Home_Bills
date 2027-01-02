@@ -182,6 +182,7 @@ func validateBackup(ctx context.Context, c *sql.Conn) error {
 		"SELECT 1 FROM restore.documents d LEFT JOIN restore.document_blobs b ON d.id=b.document_id WHERE b.document_id IS NULL",
 		"SELECT 1 FROM restore.payments p JOIN restore.documents d ON d.id=p.document_id WHERE (p.account_id<>coalesce(d.account_id,0) OR p.period<>d.period) AND p.voided_at='' ",
 		"SELECT 1 FROM restore.folder_seen f JOIN restore.documents d ON f.document_id=d.id WHERE f.sha256<>d.sha256",
+		"SELECT 1 FROM restore.payment_receipts r JOIN restore.payments p ON p.id=r.payment_id WHERE p.voided_at='' GROUP BY r.sha256 HAVING count(*)>1",
 	} {
 		if e = noRows(ctx, c, q); e != nil {
 			return e

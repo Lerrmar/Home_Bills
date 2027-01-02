@@ -77,9 +77,11 @@ jobs:
             $env:GH_TOKEN = ''
             $dir = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'HomeBills-public-download')
             $env:HB_TEST_PUBLIC_RELEASE = $dir.FullName
+            $env:HB_TEST_PUBLIC_CURRENT = '0.9.13'
+            $env:HB_TEST_PUBLIC_EXPECTED = '0.9.14'
             go test -count=1 -v ./internal/update -run '^TestPublicReleaseDownload$'
             if ($LASTEXITCODE) { throw 'Public downloader verification failed' }
-            Remove-Item Env:HB_TEST_PUBLIC_RELEASE
+            Remove-Item Env:HB_TEST_PUBLIC_RELEASE,Env:HB_TEST_PUBLIC_CURRENT,Env:HB_TEST_PUBLIC_EXPECTED
             go test -count=1 -v . -run '^TestSaveUpdateWindows$'
             if ($LASTEXITCODE) { throw 'Native atomic save failed' }
             ./packaging/smoke.ps1 -PreviousSetup (Join-Path $dir.FullName 'HomeBills-0.9.14-setup-win64.exe') -PreviousVersion '0.9.14'
