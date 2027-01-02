@@ -7,10 +7,12 @@
   "build": "node scripts/build.mjs",
   "watch": "node scripts/build.mjs --watch",
   "typecheck": "tsc --noEmit",
-  "test": "npm run build && node --test tests/*.mjs"
+  "test": "npm run build && node --test tests/*.mjs",
+  "test:dom": "npm run build && node --test tests-dom/*.mjs"
  },
  "devDependencies": {
-  "typescript": "5.8.3"
+  "typescript": "5.8.3",
+  "playwright": "1.62.1"
  },
  "dependencies": {
   "pdfjs-dist": "4.10.38"

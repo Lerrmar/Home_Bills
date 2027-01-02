@@ -20,7 +20,8 @@
 - При изменении UI проверьте сценарий пустой базы, импорт первого PDF, справку, повторный запуск с историей. [Руководство пользователя](docs/guide/README.md) и [CONTRIBUTING](CONTRIBUTING.md) обновляйте вместе с изменёнными действиями.
 
 - `go test ./...`, `go vet ./...`, `go test -race ./...` (где поддерживается).
-- `cd frontend; npm ci; npm test; npm run typecheck`.
+- `cd frontend; npm ci; npm test; npm run typecheck; npx playwright install chromium; npm run test:dom` (Linux CI: install --with-deps). DOM — реальный Chromium, контролируемый bridge, без запросов к поставщикам; Playwright только dev.
+- Для исправления дефекта сначала зафиксировать baseline и негативный RED-тест, затем GREEN и соседние регрессии; для денежных неоднозначностей — проверять подтверждение, QR и имя файла, не только число.
 - Python: `python -m unittest discover -s scripts -p 'test_*.py'` и аналогично для `packaging`.
 - Применимые проверки Windows x64 и интерфейса. Проверять финансовые сценарии, дубли, неизвестные форматы, ошибки и отсутствие сети; обе темы, узкие окна и клавиатуру. Не выдавать cross-build/Chromium за нативную Windows-приёмку.
 - Настроить `git config --local core.hooksPath .githooks`. Перед коммитом `python scripts/privacy_guard.py --index`, перед push — проверка истории hooks/CI. Если Git-объекты создаёт коннектор, проверить точный подготовленный индекс до отправки. Не обходить защиту и не расширять бинарный allowlist без аудита.

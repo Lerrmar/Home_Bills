@@ -118,52 +118,83 @@ func residentPayable(header, period string, accrued *int64) *int64 {
 	return result
 }
 
-// Read each explicitly labelled RKS block, not just its first occurrence.
-// Keep the supported layout: boxed total within eight lines, and the exact
-// detail row two lines after its header. A malformed or conflicting repeat
-// cannot supply reliable money fields even when the QR matches one value.
+// A boxed field is bounded by the eight lines of the supported layout or
+// the next recognized monetary header. A detail block starts exactly two
+// lines below its header; only contiguous detail-shaped rows (with optional
+// blank separators) belong to it. Do not search arbitrary table amounts.
+const rksBoxLabel = "сумма к оплате"
+const rksRowLabel = "дата последней оплаты сумма к оплате, руб"
+
+var (
+	rksBoxValue = regexp.MustCompile("^ *" + money + " *руб\\.? *$")
+	// Recognize a damaged standalone currency candidate rather than silently
+	// skipping it and accepting a subsequent value. Text labels/tariffs are
+	// not standalone amounts.
+	rksBoxCandidate = regexp.MustCompile(`^ *(?:[-+]?[0-9?*�][0-9,.?*�]*(?: +[0-9,.?*�]+)*(?:[a-zа-я]+[0-9,.?*�]*)?|[-–—]) *руб`)
+	rksDetailValue  = regexp.MustCompile(`^[^\n]*[0-9]{2}\.[0-9]{2}\.[0-9]{4} +` + money + ` +` + money + ` +` + money + ` *$`)
+	// The date and preceding numeric columns identify a damaged detail row;
+	// an unrelated prose line or a different table ends the detail block.
+	rksDetailCandidate = regexp.MustCompile(`^ *(?:[-+]?[0-9?*�xх][0-9 ,.+?*�xх-]* +)?[0-9?*�xх]{2}\.[0-9?*�xх]{2}\.[0-9?*�xх]{4}(?: +|$)`)
+)
+
 func rksAmounts(text string) (payable, accrued *int64) {
 	lines := strings.Split(text, "\n")
-	boxed := regexp.MustCompile("^ *" + money + " *руб\\.? *$")
-	detail := regexp.MustCompile(`^[^\n]*[0-9]{2}\.[0-9]{2}\.[0-9]{4} +` + money + ` +` + money + ` +` + money + ` *$`)
-	const boxLabel = "сумма к оплате"
-	const rowLabel = "дата последней оплаты сумма к оплате, руб"
 	var row *[3]int64
 	for i, line := range lines {
 		switch strings.TrimSpace(line) {
-		case boxLabel:
-			var value *int64
+		case rksBoxLabel:
+			found := false
+			// Compare every candidate inside this bounded field, including
+			// multiple values before the next header, not just the first.
 			for j := i + 1; j < len(lines) && j <= i+8; j++ {
 				label := strings.TrimSpace(lines[j])
-				if label == boxLabel || label == rowLabel {
+				if label == rksBoxLabel || label == rksRowLabel {
 					break
 				}
-				if m := boxed.FindStringSubmatch(lines[j]); m != nil {
-					value = cents(m[1])
-					break
+				m := rksBoxValue.FindStringSubmatch(lines[j])
+				if m == nil {
+					if rksBoxCandidate.MatchString(lines[j]) {
+						return nil, nil
+					}
+					continue
 				}
+				value := cents(m[1])
+				if value == nil || payable != nil && *payable != *value {
+					return nil, nil
+				}
+				found = true
+				payable = value
 			}
-			if value == nil || payable != nil && *payable != *value {
+			if !found {
 				return nil, nil
 			}
-			payable = value
-		case rowLabel:
+		case rksRowLabel:
 			if i+2 >= len(lines) {
 				return nil, nil
 			}
-			m := detail.FindStringSubmatch(lines[i+2])
-			if len(m) != 4 {
-				return nil, nil
+			for j := i + 2; j < len(lines); j++ {
+				m := rksDetailValue.FindStringSubmatch(lines[j])
+				if m == nil {
+					// The first row is required at its exact old offset;
+					// subsequent blank lines may separate repeated rows.
+					if j == i+2 || rksDetailCandidate.MatchString(lines[j]) {
+						return nil, nil
+					}
+					if strings.TrimSpace(lines[j]) == "" {
+						continue
+					}
+					break
+				}
+				x, y, z := cents(m[1]), cents(m[2]), cents(m[3])
+				if x == nil || y == nil || z == nil || *x+*y > domain.MaxAmount || *x+*y < -domain.MaxAmount {
+					return nil, nil
+				}
+				current := [3]int64{*x, *y, *z}
+				if row != nil && *row != current {
+					return nil, nil
+				}
+				row = &current
 			}
-			x, y, z := cents(m[1]), cents(m[2]), cents(m[3])
-			if x == nil || y == nil || z == nil || *x+*y > domain.MaxAmount || *x+*y < -domain.MaxAmount {
-				return nil, nil
-			}
-			current := [3]int64{*x, *y, *z}
-			if row != nil && *row != current {
-				return nil, nil
-			}
-			row = &current
 		}
 	}
 	if row != nil {

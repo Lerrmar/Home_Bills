@@ -28,11 +28,19 @@ function render(){
  const count=data.items.filter(n=>!n.readAt&&!n.resolvedAt).length;
  const badge=el('notice-badge');badge.textContent=String(count);badge.hidden=count===0;
  el('notice-summary').textContent=count+' непрочитанных · '+data.items.filter(n=>!n.resolvedAt).length+' активных';
- el<HTMLButtonElement>('notice-read-all').disabled=!ready||mutating||count===0;
  const list=el('notice-list'),active=document.activeElement as HTMLElement|null;
+ const readAll=el<HTMLButtonElement>('notice-read-all'),refresh=el<HTMLButtonElement>('notice-refresh');
+ const visible=!el('notifications').hidden;
  const focus=active&&list.contains(active)?active.dataset.noticeControl:undefined;
  const focusKey=active&&list.contains(active)?active.dataset.noticeKey:undefined;
- const hadFocus=!!active&&list.contains(active);list.replaceChildren();
+ const hadFocus=!!active&&list.contains(active);
+ const oldRows=[...list.querySelectorAll<HTMLElement>('.catalog-row')];
+ const oldIndex=active?oldRows.findIndex(row=>row.contains(active)):-1;
+ readAll.disabled=!ready||mutating||count===0;
+ // Capture focus before disabling the header action (Chromium may otherwise
+ // move it to BODY). Never take focus from another page.
+ if(visible&&active===readAll&&readAll.disabled)refresh.focus();
+ list.replaceChildren();
  const unread=el<HTMLInputElement>('notice-unread').checked,history=el<HTMLInputElement>('notice-history').checked;
  const shown=data.items.filter(n=>(!n.resolvedAt||history)&&(!unread||(!n.readAt&&!n.resolvedAt)||Boolean(n.resolvedAt&&history)));
  if(!shown.length)list.append(make('p',ready?'Нет уведомлений по выбранному фильтру.':'Загрузка уведомлений…','list-empty'));
@@ -45,13 +53,34 @@ function render(){
   row.append(info,actions);list.append(row);
  }
  if(shown.length>50){const bar=make('div','','group-pager');for(const [label,step,off] of [['Предыдущие уведомления',-1,page===0],['Следующие уведомления',1,page===slice.last]] as const){const b=make('button',label,'secondary');b.type='button';b.disabled=off;b.dataset.noticeControl=String(step);b.onclick=()=>{page+=step;render();};bar.append(b);}const caption=make('span',(slice.start+1)+'–'+slice.end+' из '+shown.length,'muted');caption.setAttribute('aria-live','polite');bar.insertBefore(caption,bar.lastChild);list.append(bar); }
- if(hadFocus&&!el('notifications').hidden){
+ if(hadFocus&&visible){
   const buttons=[...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
   const exact=buttons.find(b=>b.dataset.noticeKey===focusKey&&b.dataset.noticeControl===focus);
-  const sameRow=focusKey&&buttons.find(b=>b.dataset.noticeKey===focusKey);
-  const siblingPager=!focusKey&&buttons.find(b=>!b.dataset.noticeKey);
-  (exact||sameRow||siblingPager||buttons[0]||el('notice-refresh')).focus({preventScroll:true});
+  const sameRow=focusKey?buttons.find(b=>b.dataset.noticeKey===focusKey):undefined;
+  const siblingPager=!focusKey?buttons.find(b=>!b.dataset.noticeKey):undefined;
+  // When an unread row disappears, prefer the row now occupying its position,
+  // then the closest surviving neighbour. Do not send a user at the bottom of
+  // a long page back to an offscreen first row.
+  let nearby:HTMLButtonElement|undefined;
+  if(focusKey&&oldIndex>=0&&!exact&&!sameRow){
+   const rows=[...list.querySelectorAll<HTMLElement>('.catalog-row')];
+   const start=Math.min(oldIndex,rows.length-1);
+   for(let distance=0;distance<rows.length&&!nearby;distance++){
+    for(const index of new Set([start+distance,start-distance])){
+     if(index<0||index>=rows.length)continue;
+     const actions=[...rows[index].querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+     nearby=actions.find(b=>b.dataset.noticeControl===focus)??actions[0];
+     if(nearby)break;
+    }
+   }
+  }
+  const target=exact??sameRow??nearby??siblingPager??buttons[0]??refresh;
+  target.focus({preventScroll:true});
+  // Stable background refresh preserves the user's scroll. A replacement
+  // target, however, must be visible to a keyboard user.
+  if(!exact)target.scrollIntoView({block:'nearest',inline:'nearest'});
  }
+
 }
 function renderRule(){
  const id=Number(el<HTMLSelectElement>('rule-account').value);

@@ -6,7 +6,7 @@
 
 - Go версии из go.mod (1.26.12), Wails, Node.js 22/24, Python 3; для нативной сборки Windows 10/11 x64 и WebView2 Runtime.
 - `git config --local core.hooksPath .githooks`
-- `cd frontend; npm ci; npm test; npm run typecheck` (затем вернитесь в корень).
+- `cd frontend; npm ci; npm test; npm run typecheck; npx playwright install chromium; npm run test:dom` (Linux CI: install --with-deps; затем вернитесь в корень). Playwright — только dev, реальный Chromium с тестовым bridge; не замена Windows GUI.
 - `go test ./...; go vet ./...; go test -race ./...` (race там, где поддерживается).
 - `python -m unittest discover -s scripts -p 'test_*.py'` и аналогично для packaging.
 - `python scripts/privacy_guard.py --index` перед коммитом.

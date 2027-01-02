@@ -25,7 +25,7 @@ Go/Wails/SQLite; интерфейс TypeScript, локальный WebView2.
 | Стиль, Квитантик, анимации | `frontend/src/appearance.ts`, `paper.css`, `style.css`, `kvitan.webp` |
 | Сборка, иконка, установщик, smoke | `build.ps1`, `packaging/`, `wails.json` |
 | CI и конфиденциальность | `.github/workflows/release.yml`, `.githooks/`, `scripts/privacy_guard.py` |
-| Тесты | Go `*_test.go` рядом с модулем; `frontend/tests/`, `scripts/test_*.py`, `packaging/test_*.py` |
+| Тесты | Go `*_test.go` рядом с модулем; `frontend/tests/` (модели), `frontend/tests-dom/` (Chromium, Playwright dev-only; CI блокирует build), `scripts/test_*.py`, `packaging/test_*.py` |
 | Аудит | `docs/audit/` — исторические доказательства, роли и чек-листы |
 
 ## Поток квитанции
