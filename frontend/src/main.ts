@@ -1,4 +1,4 @@
-import {initHelp,showPageHelp,updateWelcome} from './help.js';
+import {initDeveloperSupport,initHelp,showPageHelp,updateWelcome} from './help.js';
 import {readMotion,saveMotion} from './appearance.js';
 import {readUI,writeUI} from './ui-state.js';
 import {initMeters,refreshMeters,metersBusy,type MeterService} from "./meters.js";
@@ -99,6 +99,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.nav')) butto
 el('import-watch-settings').addEventListener('click',()=>switchPage('settings'));
 const overviewImport=(folder=false)=>{if(!workActive()){switchPage('documents');el(folder?'import-folder':'import-files').click()}};
 el('overview-import').onclick=()=>overviewImport();
+initDeveloperSupport(()=>window.go?.main?.Desktop);
 initHelp(switchPage,()=>{if(state&&!workActive())return true;report('Дождитесь завершения текущей операции и повторите действие.');return false;});
 const refreshWelcome=()=>{const {loaded,hasHistory}=welcomeState();updateWelcome(loaded,hasHistory);};
 document.addEventListener('bills-changed',refreshWelcome);

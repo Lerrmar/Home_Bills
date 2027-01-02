@@ -198,3 +198,17 @@ func (d *Desktop) OpenWatchFolder() error {
 	}
 	return nil
 }
+
+// developerSupportURL is the sole application destination for voluntary support.
+const developerSupportURL = "https://boosty.to/armorandrum"
+
+// OpenDeveloperSupport delegates the fixed HTTPS URL to the default Windows browser.
+// It does not read local data or make a network request from Home Bills.
+func (d *Desktop) OpenDeveloperSupport() error {
+	verb, _ := windows.UTF16PtrFromString("open")
+	target, _ := windows.UTF16PtrFromString(developerSupportURL)
+	if err := windows.ShellExecute(0, verb, target, nil, nil, windows.SW_SHOWNORMAL); err != nil {
+		return errors.New("Не удалось открыть страницу Boosty во внешнем браузере")
+	}
+	return nil
+}

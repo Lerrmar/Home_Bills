@@ -18,6 +18,7 @@ Go/Wails/SQLite; интерфейс TypeScript, локальный WebView2.
 | SQLite, транзакции, миграции 001–010 | `internal/storage/`, `internal/storage/migrations/` |
 | Аналитика и XLSX | `internal/analytics/` |
 | HTML, навигация, настройки, автоимпорт | `frontend/src/index.html`, `main.ts`, `ui-state.ts` |
+| Добровольная поддержка | `desktop_windows.go` (фиксированный developerSupportURL), `frontend/src/help.ts`, «О программе»; внешний браузер, без запросов приложения |
 | Первый запуск и контекстная справка | `frontend/src/help.ts`, `index.html`, `paper.css`; только локальные UI-предпочтения, без новых записей в БД |
 | Архив, сверка, платежи, справочники | `frontend/src/documents.ts`, `archive-model.ts`, `extract.ts`, `catalog.ts` |
 | Группы и пагинация больших списков | `frontend/src/group-model.ts`, `group-list.ts` (12 заголовков, одна раскрытая группа; до 50 уведомлений, 25 итоговых строк статистики на странице) |

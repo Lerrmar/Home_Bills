@@ -35,3 +35,19 @@ export function initHelp(navigate:(page:string)=>void,canAct:()=>boolean){
  }
  document.addEventListener('ui-reset',()=>{manuallyOpened=false;panel.hidden=true;});
 }
+
+/** Only an explicit Settings click delegates the fixed destination to the native bridge. */
+export function initDeveloperSupport(getDesktop:()=>{OpenDeveloperSupport():Promise<void>}|undefined){
+ const button=el<HTMLButtonElement>('developer-support'),status=el('developer-support-status');
+ let opening=false;
+ button.onclick=async()=>{
+  if(opening)return;
+  opening=true;status.textContent='';
+  try{
+   const desktop=getDesktop();
+   if(!desktop)throw new Error('Внешний браузер недоступен');
+   await desktop.OpenDeveloperSupport();
+  }catch{status.textContent='Не удалось открыть Boosty во внешнем браузере. Повторите попытку.';}
+  finally{opening=false;}
+ };
+}

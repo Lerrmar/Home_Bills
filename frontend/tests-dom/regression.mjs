@@ -177,3 +177,32 @@ test('UX-N3: review form preserves unknown, zero and signed amount',{timeout:300
  link=await page.evaluate(()=>window.reviewFixture.at(-1));assert.equal(link.amount,0);assert.equal(link.accrued,-2345);assert.equal(link.confirmed,false);
  await open();await dialog.waitFor({state:'visible'});assert.equal(await amount.inputValue(),'0,00');assert.equal(await accrued.inputValue(),'-23,45');
 });
+
+test('Developer support: only explicit activation delegates to native browser, both themes, no network',{timeout:30000},async t=>{
+ for(const theme of ['light','dark']){
+  const page=await fixture(t,theme,{width:720,height:540});
+  await selectSection(page,'settings');
+  await page.evaluate(async()=>{
+   window.supportCalls=0;window.supportFailure=false;
+   const {initDeveloperSupport}=await import('/help.js');
+   initDeveloperSupport(()=>({OpenDeveloperSupport:async()=>{window.supportCalls++;if(window.supportFailure)throw Error('test failure');}}));
+  });
+  const button=page.getByRole('button',{name:'Поддержать разработчика',exact:true});
+  assert.equal(await button.count(),1);
+  assert.equal(await page.evaluate(()=>window.supportCalls),0);
+  assert.equal(await button.isVisible(),true);
+  assert.ok(await button.evaluate(e=>e.closest('#settings-about')!==null&&e.getBoundingClientRect().right<=innerWidth));
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(()=>window.supportCalls===1);
+  assert.equal(await page.locator('#developer-support-status').textContent(),'');
+  await page.evaluate(()=>{window.supportFailure=true;});
+  await button.click();
+  await page.waitForFunction(()=>document.getElementById('developer-support-status').textContent.includes('Не удалось открыть'));
+  assert.equal(await page.evaluate(()=>window.supportCalls),2);
+  assert.equal(await button.isEnabled(),true);
+  await page.evaluate(()=>{window.supportFailure=false;});
+  await button.click();
+  await page.waitForFunction(()=>window.supportCalls===3&&document.getElementById('developer-support-status').textContent==='');
+ }
+});

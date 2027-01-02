@@ -43,6 +43,10 @@
 
 Основная работа офлайн. Нет API и авторизации у поставщиков, облачной синхронизации, автоматических платежей или проверки их статуса. Не публикуйте реальные PDF, QR, базы, адреса и пользовательские скриншоты в Issues. См. [SECURITY](SECURITY.md).
 
+## Поддержать разработчика
+
+[♥ Поддержать на Boosty](https://boosty.to/armorandrum) — добровольно, Home Bills остаётся бесплатным.
+
 ## Разработка
 
 Go/Wails/SQLite/TypeScript · [Начало работы разработчика](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Карта модулей](docs/MODULES.md) · [Инварианты](docs/INVARIANTS.md) · [План](docs/Home-Bills-technical-plan.md) · [История версий](CHANGELOG.md).
